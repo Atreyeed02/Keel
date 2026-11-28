@@ -10,7 +10,7 @@ does not repeat it.
 
 ## 1. Verified state, right now
 
-Fifty-two PRs are merged into `main`, with regular merge commits, and
+Fifty-three PRs are merged into `main`, with regular merge commits, and
 their branches deleted:
 
 | PR | Branch | Merge commit on `main` |
@@ -67,6 +67,7 @@ their branches deleted:
 | [#58](https://github.com/Atreyeed02/Keel/pull/58) | `dependabot/docker_compose/…/postgres-16-alpine` (Dependabot: compose's postgres digest) | `e5746f3` |
 | [#59](https://github.com/Atreyeed02/Keel/pull/59) | `dependabot/pip/runtime-…` (Dependabot: the `runtime` group, 3 updates) | `b363933` |
 | [#61](https://github.com/Atreyeed02/Keel/pull/61) | `chore/deploy-azure` | `a341e6a` |
+| [#65](https://github.com/Atreyeed02/Keel/pull/65) | `docs/azure-proxy-chain` | `d27bd83` |
 
 Dependabot's first `runtime` pull request, #24, was closed unmerged: it
 needed #26 first, and Dependabot replaced it with #27. #28, sqlalchemy
@@ -87,7 +88,14 @@ bypass for anyone: every change arrives by pull request, CI's
 cannot be force-pushed or deleted. The ruleset requires no approving
 review; the owner approves each merge.
 
-**Live.** Keel runs on Render (free tier, Singapore) from `main`, with
+**Live.** The public demo's address is Azure Container Apps' (from
+`chore/azure-live-address`, below): the Container App `keel` in Central
+India, one replica always on, deployed from `main` by "Deploy to Azure",
+with `ENVIRONMENT=demo`, `DATABASE_SSL=require` and
+`FORWARDED_ALLOW_IPS=100.100.0.0/17`, against the same Neon database.
+**Render is the backup** until it is switched off, and still deploys from
+`main`. Before that it was the live site: Keel ran on Render (free tier,
+Singapore) from `main`, with
 Auto-Deploy on every commit, against Neon Postgres (Singapore, direct
 connection, `sslmode=require`), with `ENVIRONMENT=demo` and
 `FORWARDED_ALLOW_IPS=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`.
@@ -190,7 +198,7 @@ logged with the caller's own public address as `client`, the one
 `api.ipify.org` reported, and `scheme` `https`. No code changed: the
 Cloudflare step needs a loopback peer, which Envoy never is.
 
-**`docs/azure-proxy-chain`** (this branch) writes that down. Tests for
+**#65, `docs/azure-proxy-chain`**, merged 2026-11-28 as `d27bd83`, writes that down. Tests for
 the Azure chain in `tests/test_proxy_headers.py` (18 cases): the client is
 the hop Envoy appends, from either Envoy address; the scheme is Envoy's
 `X-Forwarded-Proto`; a forged `X-Forwarded-For`, `CF-Connecting-IP`,
@@ -204,6 +212,47 @@ forged-header check that reads the log with
 `az containerapp logs show ... --tail`), "The subject Entra trusts", and
 a corrected "The package's visibility"; the workflow's comments say the
 same. 511 tests (350 without a database).
+
+- **Both deploys after #65's merge** (15:26:01 UTC), with CI green on
+  `d27bd83`. "Deploy to Azure" started on its own (run 46159840494,
+  15:26–15:28 UTC, every step passed): image `sha256:8b32b8dd…`, migration
+  `keel-migrate-dm2oqb9` succeeded, revision `keel--0000003`, `/health`
+  `{"status":"ok","db":"up"}`. Read back from Azure, only the image and the
+  revision had changed: the PATCH kept `FORWARDED_ALLOW_IPS`, `ENVIRONMENT`,
+  `DATABASE_SSL` and the `database-url` secret reference. A plain and a
+  forged-`X-Forwarded-For` probe were logged with the caller's own address,
+  `https`. Render's `keel.css` `Last-Modified` moved to 15:26:09 UTC, 8 s
+  after the merge, and the 12-request GET and `HEAD` check of the live site
+  passed.
+
+**`chore/azure-live-address`** (this branch) starts the switch-over: Azure
+becomes the official address, and Render the backup.
+
+- **Always on**, by hand on 2026-11-28 at 15:44 UTC:
+  `az containerapp update -n keel -g rg-keel --min-replicas 1` made revision
+  `keel--0000004`, with min and max replicas both 1 and one replica running.
+  `/health` answered `{"status":"ok","db":"up"}`, and nothing else on the
+  app changed. After 20 minutes with no requests (the log shows none from
+  15:45 to 16:05 UTC), a `GET /` answered in 1.92 s, then 0.89 s and
+  0.69 s. The same replica had been running throughout, with no restart:
+  no cold start. The first request spent 1.58 s in the app against about
+  0.49 s warm, most likely the database waking (Neon suspends an idle
+  compute) and the pool reconnecting. That was not measured separately.
+- **The address.** The README's live demo link, its tech stack and "One
+  container" line, CONTRIBUTING, `docs/DEPLOYING.md` and
+  `docs/ARCHITECTURE.md` now name Azure Container Apps as the live host and
+  Render as the backup. DEPLOYING marks Render's `FORWARDED_ALLOW_IPS`
+  section and its check as **Render (backup, being retired)** and keeps them
+  until Render is switched off. The Container App's row says min and max 1.
+  The pull request label for host settings becomes **"Host action needed"**
+  (Azure's app and Job, and Render while it runs).
+- **Not changed:** no workflow calls the live site. "Demo maintenance"
+  connects to Neon directly, and "Deploy to Azure" reads the app's address
+  from Azure, so neither needs the new address. "Cloudflare ranges" and
+  `app/client_address.py` stay until Render is off. CHANGELOG's 1.0.0 entry
+  keeps the Render address it shipped with. Comments that describe Render's
+  own setup (`.env.example`, `app/config.py`, the `Dockerfile`, the mirror
+  workflow) are accurate while it runs, and go when it does.
 
 **#60, #58 and #59**, Dependabot, merged 2026-11-27 in that order, each
 on `d9f7f72` with both checks green (483 passed, `pip-audit` clean), and CI
@@ -1217,9 +1266,9 @@ Keel is live on Render + Neon (§1). What is left:
   can find in `python:3.12-slim`;
 - optionally, a `render.yaml` blueprint matching the live settings;
 - the move to Azure Container Apps (DEPLOYING.md, "Azure Container Apps"):
-  the cutover from Render, removing Keel's Cloudflare step and the
-  "Cloudflare ranges" workflow with it. Until then, no migration merges
-  while both copies run against Neon;
+  switching Render off, removing Keel's Cloudflare step, the "Cloudflare
+  ranges" workflow and DEPLOYING's Render sections with it. Until then, no
+  migration merges while both copies run against Neon;
 - stay on one instance, which both migrate-on-start and the in-memory rate
   limit assume.
 
@@ -1248,8 +1297,8 @@ warning when `DATABASE_SSL` and the URL's `sslmode` disagree
 (#43), the v1.0.0 release (#44), and a shorter README and CONTRIBUTING,
 their reference sections moved into `docs/` (#45), Dependabot's round of
 2026-11-19 (#46 to #57) and of 2026-11-27 (#58 to #60), the Azure
-deploy workflow (#61), its first deploy, and `FORWARDED_ALLOW_IPS` measured
-and set on Azure.
+deploy workflow (#61), its first deploy, `FORWARDED_ALLOW_IPS` measured
+and set on Azure, with tests and docs for that chain (#65).
 
 **Small fix, not started:** an accurate `Allow` header on a `405`.
 Starlette takes it from the first route that matches the path, so a

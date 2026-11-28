@@ -4,6 +4,12 @@ Keel is one Docker image plus a Postgres database, so it runs on any host
 that runs an image and provides Postgres: Render, Railway, Fly.io and the
 like. Nothing here is specific to one of them.
 
+**Where the public demo runs:** Azure Container Apps, at
+https://keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io
+("Azure Container Apps", below). Render, where it ran first, runs the same
+`main` as a backup until it is switched off. Its instructions are kept
+until then, marked **Render (backup, being retired)**.
+
 **Build** from the `Dockerfile`. The compose files are for running locally
 and are not part of a deployment. The base image is pulled from
 `ghcr.io/atreyeed02/keel-base`, this repository's public copy of Docker's
@@ -65,7 +71,11 @@ under 200 MB. Concurrent writes can overshoot a cap by the few that were
 already in flight when it was reached. Raising `MAX_REQUEST_BODY_BYTES`
 raises the worst case with it.
 
-## Behind Render and Cloudflare: `FORWARDED_ALLOW_IPS`
+## Render (backup, being retired): `FORWARDED_ALLOW_IPS` behind Cloudflare
+
+This section applies only to Render, kept as a backup until it is switched
+off. The live deployment's chain and value are in "Client addresses on
+Azure", below.
 
 On Render, a visitor's request goes visitor → Cloudflare → Render's load
 balancer → Render's proxy inside the container, on `127.0.0.1` → Keel. Each
@@ -106,7 +116,7 @@ address until the copy is updated.
 **On Azure Container Apps the chain is different**, and so is the value:
 see "Client addresses on Azure" under "Azure Container Apps", below.
 
-**Check it after a deploy.** From PowerShell, find your public address,
+**Check it after a deploy to Render.** From PowerShell, find your public address,
 then send a write with forged headers:
 
 ```powershell
@@ -154,9 +164,10 @@ cron or scheduled-job feature, or its one-off shell:
 
 The "Demo maintenance" workflow (`.github/workflows/demo-maintenance.yml`)
 resets the public demo every day at 21:43 UTC by running
-`python -m scripts.reset_demo_data --yes` on GitHub Actions, since Render's
-free tier has no cron jobs. The job connects to Neon directly, so it neither
-needs nor wakes the Render service.
+`python -m scripts.reset_demo_data --yes` on GitHub Actions (it started
+there because Render's free tier has no cron jobs). The job connects to Neon
+directly, so it neither needs nor calls the app, on Azure or on Render, and
+nothing about it changes with the host.
 
 **Why daily.** At the default write limit, one client can fill the
 200-account cap in about 7 minutes and the 2000-transaction cap in about an
@@ -184,13 +195,14 @@ not a repository secret. Do this once, before the workflow's first run:
 3. Leave **Required reviewers** and **Wait timer** off. Either would hold
    every nightly run until someone approved it.
 4. Under **Environment secrets**, choose **Add environment secret**. Name:
-   `DATABASE_URL`. Value: the same URL Render uses, for Neon's direct
+   `DATABASE_URL`. Value: the same URL the app uses, for Neon's direct
    endpoint (no `-pooler` in the host), with `sslmode=require` and without
    `channel_binding=require`.
 5. Under **Settings → Secrets and variables → Actions**, check that there is
    no repository secret named `DATABASE_URL`. Every workflow could read one.
 
-When the database password changes, update this secret as well as Render's.
+When the database password changes, update this secret as well as the
+app's on Azure ("The database URL", below) and, while it runs, Render's.
 
 **Keeping the URL out of the logs.** The repository is public, and so are
 its workflow logs.
@@ -256,9 +268,11 @@ branch `main`, or `gh workflow run demo-maintenance.yml --ref main` and then
 
 ## Azure Container Apps
 
-A second copy of Keel runs on Azure Container Apps, ready to take over from
-Render. Until that cutover, **Render stays the live site**. Both run from
-`main`, against the same Neon database. The "Deploy to Azure" workflow
+**This is the live deployment**: the public demo, at
+https://keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io.
+Render, where Keel ran first, keeps running the same `main` as a backup,
+against the same Neon database, until it is switched off (open items,
+below). The "Deploy to Azure" workflow
 (`.github/workflows/deploy-azure.yml`) deploys the Azure copy;
 `tests/test_deploy_azure.py` fails CI if its triggers, permissions,
 credentials, step order or health check change.
@@ -271,7 +285,7 @@ Set up by hand, once:
 |---|---|
 | Resource group `rg-keel` | Central India (`centralindia`). The subscription's policy allows only a few regions, and Southeast Asia isn't one of them. |
 | Environment `cae-keel` | Consumption only (`--environment-mode ConsumptionOnly`), logs destination `none`. Not an Express environment: Express environments can't run Jobs. |
-| Container App `keel` | External ingress: HTTPS, with HTTP redirected. Target port 8000, Keel's default `PORT`. 0.25 CPU, 0.5 GiB. Single revision mode. Min 0 replicas, so the first request after it has been idle starts one, as on Render's free tier. Max 1 replica: Keel must run as a single instance (above). Command `python -m app.serve --no-migrate`. |
+| Container App `keel` | External ingress: HTTPS, with HTTP redirected. Target port 8000, Keel's default `PORT`. 0.25 CPU, 0.5 GiB. Single revision mode. Min and max 1 replica: one is always running, so no visitor waits for a cold start, and Keel must run as a single instance (above). An always-on replica is billed for its idle time too. Command `python -m app.serve --no-migrate`. |
 | Job `keel-migrate` | Manual trigger, replica timeout 600 s, no retries, the same image and resources. Command `python -m alembic upgrade head`. |
 | On both | Secret `database-url`, and env vars `ENVIRONMENT=demo`, `DATABASE_SSL=require` and `DATABASE_URL=secretref:database-url`. |
 | On the app only | `FORWARDED_ALLOW_IPS=100.100.0.0/17` ("Client addresses on Azure", below). The Job serves no requests, so it doesn't need it. |
@@ -410,7 +424,7 @@ That makes a new revision. The deploy workflow's PATCH keeps the app's env
 vars as they are, so a deploy doesn't undo it.
 
 **Check it after a change.** The same forged-header write as on Render
-("Check it after a deploy", above), against the app's address, then the
+("Check it after a deploy to Render", above), against the app's address, then the
 app's recent console output:
 
 ```powershell
@@ -463,10 +477,11 @@ current schema. `alembic downgrade` isn't part of a rollback.
 
 ### Open items
 
-- **Render remains live until the cutover**, and both copies use the same
-  database. The nightly reset resets it for both. Once Render is gone,
-  Keel's Cloudflare step and the "Cloudflare ranges" workflow have no live
-  path left: remove them in the cutover's pull request.
+- **Render runs as a backup until it is switched off**, from the same
+  `main` and against the same database. The nightly reset resets it for
+  both. Once Render is gone, Keel's Cloudflare step and the "Cloudflare
+  ranges" workflow have no live path left: remove them in that pull
+  request, with the Render sections of this guide.
 - **Don't merge a migration while both run against Neon.** The merge starts
   Render's deploy, which migrates when it starts, and this workflow's
   migration at about the same time. Alembic takes no lock, so both could

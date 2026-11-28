@@ -126,7 +126,7 @@ app/
 ├── security.py           body size limit, security headers
 ├── head.py               HEAD on every route that answers GET
 ├── ratelimit.py          per-client write rate limit
-├── client_address.py     who the client is, behind Render and Cloudflare
+├── client_address.py     who the client is, behind Azure's Envoy or Render and Cloudflare
 ├── glossary.py           the terms the pages define in place, each linked to /learn
 ├── posting_messages.py   the posting form's wording: each refusal, the live balance panel
 ├── overview.py           the overview's equation per currency, and the demo's "try it" steps
@@ -181,11 +181,11 @@ every merge.
    variable, a change to the startup safety checks
    (`Settings.refuse_unsafe_hosted_config` in `app/config.py`), or a change
    to what an existing variable must contain goes at the top of the pull
-   request description as **"Render action needed: set X before
+   request description as **"Host action needed: set X before
    merging"**. Otherwise the deploy that follows the merge refuses to
-   start. While the Azure copy runs, it needs the same setting on its
-   Container App and Job
-   ([DEPLOYING.md](DEPLOYING.md#azure-container-apps)).
+   start. The setting goes on Azure's Container App and Job
+   ([DEPLOYING.md](DEPLOYING.md#azure-container-apps)), and on Render
+   while it runs as the backup.
 5. **Stay within 512 MB of memory.** Say so in the pull request when a new
    dependency or feature noticeably increases memory use or startup time.
 6. **Remove temporary diagnostics completely.** When a diagnostic has served
@@ -206,7 +206,7 @@ merges itself. Remember that merging one deploys, like any merge.
 | compose's postgres digest | CI green; the new digest is Docker's (below) | nothing more |
 | The Dockerfile's python digest | CI green; `docker-smoke` boots the new image; the new digest is Docker's (below) | `/health` and the pages on the live site |
 | pip `runtime` group (`requirements.txt`, including pyyaml, which uvicorn[standard] installs anyway), or a runtime major version | CI green, including `pip-audit`; the changelogs, especially for a major; every page compared with `main`, since jinja2, starlette or fastapi can change what a page renders | `/health` and the pages on the live site |
-| uvicorn, on its own | as for the `runtime` group, and its changelog for anything about proxy headers, `forwarded_allow_ips`, `ProxyHeadersMiddleware` or access logging, which `app/client_address.py` depends on | as for the `runtime` group, and the forged-header check ("Check it after a deploy", in [DEPLOYING.md's `FORWARDED_ALLOW_IPS` section](DEPLOYING.md#behind-render-and-cloudflare-forwarded_allow_ips)) |
+| uvicorn, on its own | as for the `runtime` group, and its changelog for anything about proxy headers, `forwarded_allow_ips`, `ProxyHeadersMiddleware` or access logging, which `app/client_address.py` depends on | as for the `runtime` group, and the forged-header check on Azure ("Check it after a change", in [DEPLOYING.md's "Client addresses on Azure"](DEPLOYING.md#client-addresses-on-azure-forwarded_allow_ips)), and on Render while it runs ([DEPLOYING.md's Render section](DEPLOYING.md#render-backup-being-retired-forwarded_allow_ips-behind-cloudflare)) |
 | sqlalchemy, on its own | as for the `runtime` group, and its changelog for anything affecting the async engine, the queries or Alembic | `/health` and the pages on the live site |
 | pip `dev-tools` group (`requirements-dev.txt`; none of it is in the image) | CI green. If a new ruff flags existing code, fix it in a pull request of its own first | nothing more |
 

@@ -1529,9 +1529,10 @@ pulling postgres in CI). Both packages are public, so pulling them needs
 no login. Each image is pinned by its index digest. The mirror copies the
 image byte for byte, so the digest is the one Docker Hub's and ECR Public's
 tags pointed to, and DEVELOPMENT.md has the one command that confirms a new
-digest is in Docker's own repository before its bump is approved. Render
-builds this Dockerfile, so production pulls from the mirror too, and CI
-tests the base production ships. The pin trades
+digest is in Docker's own repository before its bump is approved.
+Production builds this Dockerfile (the "Deploy to Azure" workflow, and
+Render while it runs as the backup), so production pulls from the mirror
+too, and CI tests the base production ships. The pin trades
 automatic updates for reproducible builds: a Debian or Python patch reaches
 the image only through a pull request that bumps the digest, like the
 actions and the runner image (§5.13). Dependabot opens those pull requests
@@ -2031,8 +2032,11 @@ Every request's client address and scheme are decided in one place:
 because that handling rewrites the peer before the app sees it, and the
 rule below needs the peer as it connected.
 
-**The chain on Render**, as the live service showed it on 2026-10-03, using a
-temporary diagnostic since removed:
+**The chain on Render**, now the backup being retired, as the live service
+showed it on 2026-10-03, using a temporary diagnostic since removed. On Azure
+Container Apps, the live deployment, the chain is shorter: visitor → Envoy →
+Keel, with no Cloudflare, so step 2 never applies there (DEPLOYING.md,
+"Client addresses on Azure"). The Render chain:
 
 ```
 visitor ──▶ Cloudflare ──▶ Render load balancer ──▶ Render proxy, 127.0.0.1 ──▶ Keel
@@ -2317,8 +2321,9 @@ being proposed, while the pinned images keep pulling. Key pruning (§4) has
 no scheduler. The demo doesn't need one, since the reset empties the keys, but a ledger that
 isn't reset would.
 
-**4. The forwarded client address, residual risk.** Settled on the live
-service (§5.21): the client is the visitor Cloudflare names. One gap is left.
+**4. The forwarded client address, residual risk.** Settled on Render
+(§5.21): the client is the visitor Cloudflare names. One gap is left, on
+Render only, until it is switched off; Azure has no Cloudflare step.
 Someone who connects to Render's load balancer from inside Cloudflare's
 address space without going through Cloudflare's proxy, and who knows an
 unpublished address of it, can choose their own address. That costs only the
@@ -2356,5 +2361,5 @@ listed to mark the boundary of this project, not as planned work: webhook
 ingestion, multi-provider payment orchestration, reconciliation, the
 outbox pattern for reliable event publishing, and a deployment pipeline.
 A hosted demo instance is different from a deployment pipeline and is
-still wanted. The app is now ready for one; what remains is the Render +
-Neon setup (`STATUS.md` §4).
+still wanted, and runs: on Azure Container Apps with Neon Postgres
+(DEPLOYING.md).
