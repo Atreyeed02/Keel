@@ -7,8 +7,10 @@ The app is wrapped in app/client_address.py's ClientAddressMiddleware, the
 way app.main.served wraps it for `python -m app.serve`, and reached from an
 address that stands in for the host's proxy. The Render cases replay the
 chain observed on the live service: visitor -> Cloudflare -> Render's load
-balancer -> Render's proxy on 127.0.0.1 -> Keel. No database needed: every
-request here is answered before one is touched.
+balancer -> Render's proxy on 127.0.0.1 -> Keel. The Azure cases replay the
+Container Apps chain observed on 2026-11-27 and 2026-11-28: visitor ->
+Envoy, connecting from 100.100.0.0/17 -> Keel, with no Cloudflare. No
+database needed: every request here is answered before one is touched.
 """
 
 import json
@@ -36,6 +38,26 @@ HEALTH_CHECK = ("10.237.26.210", 52000)
 VISITOR = "203.0.113.50"
 EDGE = "172.68.147.142"  # a Cloudflare edge, inside 172.64.0.0/13
 RENDER_HOP = "10.204.7.31"
+
+# What FORWARDED_ALLOW_IPS is on Azure Container Apps: the platform-reserved
+# block Envoy, its ingress proxy, connects from. Observed peers: 100.100.0.86
+# and 100.100.0.129, alternating.
+AZURE_TRUSTED = "100.100.0.0/17"
+ENVOY = ("100.100.0.86", 43000)
+OTHER_ENVOY = ("100.100.0.129", 43000)
+
+
+def _via_envoy(sent: str | None = None, **extra) -> dict:
+    """
+    The headers Envoy hands Keel for one visitor's request. It appends the
+    address it saw to whatever X-Forwarded-For the client sent, and
+    overwrites X-Forwarded-Proto.
+    """
+    return {
+        "X-Forwarded-For": f"{sent}, {VISITOR}" if sent else VISITOR,
+        "X-Forwarded-Proto": "https",
+        **extra,
+    }
 
 
 def _via_render(forwarded_for: str = f"{VISITOR}, {EDGE}, {RENDER_HOP}", **extra) -> dict:
@@ -233,6 +255,71 @@ def test_cloudflare_client_needs_all_three_conditions():
     assert cloudflare_client(None, EDGE, headers) is None
 
 
+# --- behind Azure Container Apps: Envoy, one appended hop, no Cloudflare -------------
+
+
+@pytest.mark.parametrize("peer", [ENVOY, OTHER_ENVOY])
+async def test_behind_azure_the_client_is_the_hop_envoy_appended(peer):
+    assert await _seen(_via_envoy(), peer=peer, trusted=AZURE_TRUSTED) == (VISITOR, "https")
+
+
+@pytest.mark.parametrize("proto", ["https", "http"])
+async def test_behind_azure_the_scheme_is_envoys_forwarded_proto(proto):
+    headers = _via_envoy(**{"X-Forwarded-Proto": proto})
+    assert await _seen(headers, peer=ENVOY, trusted=AZURE_TRUSTED) == (VISITOR, proto)
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        "203.0.113.7",
+        "198.51.100.9, 192.0.2.1",
+        "100.100.0.5",  # inside Envoy's trusted block: skipped, but Envoy's hop comes first
+        "127.0.0.1",
+    ],
+)
+async def test_behind_azure_a_forged_forwarded_for_changes_nothing(sent):
+    assert await _seen(_via_envoy(sent), peer=ENVOY, trusted=AZURE_TRUSTED) == (VISITOR, "https")
+
+
+async def test_behind_azure_cf_connecting_ip_is_ignored():
+    """There is no Cloudflare on Azure, and the peer is never loopback."""
+    headers = _via_envoy(**{"CF-Connecting-IP": "198.51.100.9"})
+    assert await _seen(headers, peer=ENVOY, trusted=AZURE_TRUSTED) == (VISITOR, "https")
+
+
+@pytest.mark.parametrize("visitor", [EDGE, "104.16.0.1", "2a06:98c0:3600::103"])
+async def test_behind_azure_a_visitor_in_cloudflares_ranges_cannot_use_cf_connecting_ip(visitor):
+    """
+    The hardest case: the hop Envoy appended is in CLOUDFLARE_NETWORKS (a
+    Worker's fetch, say), and the request carries a CF-Connecting-IP. Step 2
+    still needs a loopback peer, which Envoy never is, so the hop stands.
+    """
+    headers = {
+        "X-Forwarded-For": f"192.0.2.1, {visitor}",
+        "X-Forwarded-Proto": "https",
+        "CF-Connecting-IP": "192.0.2.9",
+    }
+    assert await _seen(headers, peer=ENVOY, trusted=AZURE_TRUSTED) == (visitor, "https")
+
+
+async def test_behind_azure_true_client_ip_and_x_real_ip_are_never_read():
+    headers = _via_envoy(**{"True-Client-IP": "192.0.2.44", "X-Real-IP": "192.0.2.55"})
+    assert await _seen(headers, peer=ENVOY, trusted=AZURE_TRUSTED) == (VISITOR, "https")
+
+
+async def test_behind_azure_without_the_setting_every_visitor_is_envoy():
+    """What the live app logged with the default 127.0.0.1, before it was set."""
+    default = Settings(_env_file=None).forwarded_allow_ips
+    assert await _seen(_via_envoy(), peer=ENVOY, trusted=default) == ("100.100.0.86", "http")
+
+
+@pytest.mark.parametrize("peer", [("100.100.128.5", 43000), ("100.64.0.1", 43000)])
+async def test_behind_azure_a_peer_outside_the_trusted_block_gets_nothing_believed(peer):
+    """Fails safe if Envoy ever moves: visitors share its address again, until widened."""
+    assert await _seen(_via_envoy(), peer=peer, trusted=AZURE_TRUSTED) == (peer[0], "http")
+
+
 # --- the start command --------------------------------------------------------------
 
 
@@ -356,6 +443,43 @@ async def test_around_cloudflare_a_forged_cf_connecting_ip_buys_no_allowance(mon
             ).status_code
             for n in (1, 2, 3)
         ]
+    assert statuses == [400, 400, 429]
+
+
+async def test_behind_azure_two_visitors_get_separate_write_limits(monkeypatch):
+    """Before FORWARDED_ALLOW_IPS was set there, every visitor shared Envoy's."""
+    monkeypatch.setattr(write_limiter, "limit", 2)
+    other = "198.51.100.23"
+    async with _behind_proxy(trusted=AZURE_TRUSTED, peer=ENVOY) as client:
+        one = [(await _write(client, _via_envoy())).status_code for _ in range(3)]
+        two = [
+            (
+                await _write(client, {"X-Forwarded-For": other, "X-Forwarded-Proto": "https"})
+            ).status_code
+            for _ in range(3)
+        ]
+    assert one == [400, 400, 429]
+    assert two == [400, 400, 429]
+
+
+async def test_behind_azure_forged_headers_do_not_buy_a_fresh_allowance(monkeypatch):
+    """
+    Each write forges a new X-Forwarded-For, CF-Connecting-IP, True-Client-IP
+    and X-Real-IP, through both Envoy instances; one bucket.
+    """
+    monkeypatch.setattr(write_limiter, "limit", 2)
+    statuses = []
+    for n, peer in ((1, ENVOY), (2, OTHER_ENVOY), (3, ENVOY)):
+        forged = f"192.0.2.{n}"
+        async with _behind_proxy(trusted=AZURE_TRUSTED, peer=peer) as client:
+            response = await _write(
+                client,
+                _via_envoy(
+                    forged,
+                    **{"CF-Connecting-IP": forged, "True-Client-IP": forged, "X-Real-IP": forged},
+                ),
+            )
+        statuses.append(response.status_code)
     assert statuses == [400, 400, 429]
 
 

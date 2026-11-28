@@ -15,14 +15,28 @@ Observed on the live service (2026-10-03):
 - True-Client-IP and X-Real-IP pass through or are rewritten by layers this
   code cannot see, so neither is read.
 
+On Azure Container Apps the chain is shorter: visitor -> Envoy, the
+platform's ingress proxy -> Keel. There is no Cloudflare. Observed on the
+deployed app (2026-11-27), and in Microsoft's ingress documentation:
+
+- the peer of every request is an Envoy instance, from the platform's
+  reserved 100.100.0.0/17 (seen: 100.100.0.86 and 100.100.0.129, taking
+  turns), so FORWARDED_ALLOW_IPS there is 100.100.0.0/17;
+- Envoy appends the address it saw to X-Forwarded-For, which arrives as
+  [whatever the client sent..., the client]: one hop, on the right;
+- Envoy overwrites X-Forwarded-Proto, so a client cannot set the scheme;
+- a client's own CF-Connecting-IP passes through untouched. Step 2 below
+  never believes it here, because the peer is never loopback.
+
 Two steps, in order:
 
 1. uvicorn's own ProxyHeadersMiddleware, unchanged: for a peer that
    FORWARDED_ALLOW_IPS trusts, X-Forwarded-Proto becomes the scheme, and
    X-Forwarded-For is read from the right, skipping trusted hops (on Render,
-   127.0.0.1 and the 10.x hop). The first untrusted hop becomes the client.
-   On Render that is the Cloudflare edge, which every visitor behind that
-   edge shares.
+   127.0.0.1 and the 10.x hop; on Azure, nothing past Envoy's own hop). The
+   first untrusted hop becomes the client. On Render that is the Cloudflare
+   edge, which every visitor behind that edge shares. On Azure it is the
+   visitor, and step 2 leaves it alone.
 2. If that hop is a Cloudflare edge (CLOUDFLARE_NETWORKS) and the request
    reached Keel through a proxy on this machine (the peer was loopback),
    the client is the CF-Connecting-IP that the edge set. Otherwise step 1's
@@ -43,6 +57,12 @@ Why a client cannot choose its own address:
   Cloudflare's network), but this does not rely on that.
 - From another service on Render's private network, or from a health check:
   the peer is a 10.x address, not loopback, so step 2 does not apply.
+- On Azure: anything written into X-Forwarded-For sits left of Envoy's
+  hop, as above. A forged CF-Connecting-IP is never read, even from a
+  visitor whose own address is in Cloudflare's ranges (a Worker's fetch,
+  say), because the peer is Envoy, not loopback. A peer outside
+  100.100.0.0/17 is not trusted at all, so if Envoy ever moved, visitors
+  would share its address again: that fails safe.
 
 What is left: someone who connects to Render's load balancer from inside
 Cloudflare's own address space without going through Cloudflare's proxy

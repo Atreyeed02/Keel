@@ -13,8 +13,11 @@ name: Deploy to Azure
 # - OIDC only. azure/login trades this run's GitHub token for an Entra token,
 #   so there is no password or certificate to leak. The Entra app
 #   keel-github-deploy trusts exactly the subject
-#   repo:Atreyeed02/Keel:environment:production-azure, so only a job in that
-#   environment can log in, and the environment admits main only.
+#   repo:Atreyeed02@<owner id>/Keel@<repo id>:environment:production-azure,
+#   so only a job in that environment can log in, and the environment admits
+#   main only. The repository uses GitHub's immutable subject format, with
+#   the numeric ids; the name-only repo:Atreyeed02/Keel:... form is refused
+#   (AADSTS700213). docs/DEPLOYING.md, "The subject Entra trusts".
 # - That app is a Contributor on the resource group rg-keel and nothing else.
 # - The database URL never passes through GitHub. It is the Container Apps
 #   secret database-url, set by hand, which the app and the job read as
@@ -119,9 +122,10 @@ jobs:
           echo "ref=${IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
 
       # The Container App and the Job pull with no registry login, so the
-      # package must be public. GitHub makes a new package private, and only
-      # the package's settings page can change that. So the first run stops
-      # here, before anything in Azure changes, until it has been made public.
+      # package must be public. The first push created it public, taking this
+      # public repository's visibility. If it is ever made private, the run
+      # stops here, before anything in Azure changes; only the package's
+      # settings page can make it public again.
       # An empty DOCKER_CONFIG is a client with no login at all.
       - name: Check the image can be pulled without a login
         env:
