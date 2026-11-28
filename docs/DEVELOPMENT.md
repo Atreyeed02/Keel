@@ -51,7 +51,7 @@ pytest -v
 ruff check .
 ```
 
-493 tests. `requirements-dev.txt` installs everything in `requirements.txt`
+511 tests. `requirements-dev.txt` installs everything in `requirements.txt`
 (what the image runs) plus the test and lint tools, which the image never
 contains. Point `TEST_DATABASE_URL` at a scratch database, not the one the
 app runs on: the fixtures drop and recreate every table around each test,
@@ -62,7 +62,7 @@ stamped "at head" with nothing in it, and `alembic upgrade head` would then
 do nothing.
 
 Without `TEST_DATABASE_URL`, the 161 database-backed tests are **skipped,
-not failed**. A green run of the remaining 332 is partial coverage:
+not failed**. A green run of the remaining 350 is partial coverage:
 
 ```
 SKIPPED [1] tests/test_ledger_pages.py: set TEST_DATABASE_URL to run PostgreSQL page integration tests
@@ -89,7 +89,7 @@ SKIPPED [1] tests/test_ledger_pages.py: set TEST_DATABASE_URL to run PostgreSQL 
 | `test_learn.py` | `/learn` without a database, every term's section there, the quiz, the `term` macro, each page's terms defined once |
 | `test_posting_form.py` | every refusal of the posting form worded by its rule, the balance panel as the server draws it, add and remove without JavaScript, the resubmission notice, typed values never logged |
 | `test_overview.py` | the accounting equation per currency, and saying so if it didn't hold; on the demo only, the "try it" steps' links to the filled-in form, their notes kept through a redraw and a refusal, and the first step posting with the equation still holding |
-| `test_proxy_headers.py` | which forwarded headers are believed; the Render chain behind Cloudflare, with `CF-Connecting-IP` believed only when it can be; forged headers, including around Cloudflare, change neither the client nor the write limit |
+| `test_proxy_headers.py` | which forwarded headers are believed; the Render chain behind Cloudflare, with `CF-Connecting-IP` believed only when it can be; the Azure chain behind Envoy, where it never is; forged headers, including around Cloudflare, change neither the client nor the write limit |
 | `test_rate_limit.py` | the write rate limit: 429 and an exact `Retry-After`, forms and API sharing one allowance, reads unlimited, IPv6 per /64 |
 | `test_capacity.py` | the account and transaction caps through both interfaces, replays at the cap, uncapped scripts |
 | `test_demo.py` | the demo notice on every page, and the reset script's refusals, restore and rollback |
@@ -140,7 +140,7 @@ alembic/versions/         10 migrations
 scripts/                  seed_demo_data.py, reset_demo_data.py, rebuild_read_model.py,
                           backfill_account_events.py, prune_idempotency_keys.py,
                           check_cloudflare_ranges.py, check_database_host.py
-tests/                    493 tests; see above
+tests/                    511 tests; see above
 requirements.txt          what the image runs
 requirements-dev.txt      that, plus pytest, pytest-asyncio, httpx and ruff
 docs/                     HOW-IT-WORKS.md (the design in brief), ARCHITECTURE.md (full

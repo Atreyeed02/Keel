@@ -1,6 +1,6 @@
 # Keel — Build Status & Handoff
 
-**As of 2026-11-27.** A snapshot of what is actually built, what is
+**As of 2026-11-28.** A snapshot of what is actually built, what is
 verified, and where the next piece of work starts. For the *why* behind
 the design — the accounting concepts, the event-sourcing rationale, a
 file-by-file walkthrough — read `ARCHITECTURE.md` first; this document
@@ -10,7 +10,7 @@ does not repeat it.
 
 ## 1. Verified state, right now
 
-Fifty-one PRs are merged into `main`, with regular merge commits, and
+Fifty-two PRs are merged into `main`, with regular merge commits, and
 their branches deleted:
 
 | PR | Branch | Merge commit on `main` |
@@ -66,6 +66,7 @@ their branches deleted:
 | [#60](https://github.com/Atreyeed02/Keel/pull/60) | `dependabot/pip/dev-tools-…` (Dependabot: pytest-asyncio, ruff) | `84e9909` |
 | [#58](https://github.com/Atreyeed02/Keel/pull/58) | `dependabot/docker_compose/…/postgres-16-alpine` (Dependabot: compose's postgres digest) | `e5746f3` |
 | [#59](https://github.com/Atreyeed02/Keel/pull/59) | `dependabot/pip/runtime-…` (Dependabot: the `runtime` group, 3 updates) | `b363933` |
+| [#61](https://github.com/Atreyeed02/Keel/pull/61) | `chore/deploy-azure` | `a341e6a` |
 
 Dependabot's first `runtime` pull request, #24, was closed unmerged: it
 needed #26 first, and Dependabot replaced it with #27. #28, sqlalchemy
@@ -112,7 +113,7 @@ and 10 transactions, and the live site showed both currencies balanced.
 So on Neon the app's database role can disable the append-only trigger,
 which the reset needs.
 
-**`chore/deploy-azure`** adds automatic deployment to Azure Container
+**#61, `chore/deploy-azure`**, merged 2026-11-27 as `a341e6a`, adds automatic deployment to Azure Container
 Apps, where a second copy of Keel is being prepared to take over from
 Render. The new "Deploy to Azure" workflow
 (`.github/workflows/deploy-azure.yml`) runs on a push to `main` that
@@ -148,6 +149,61 @@ tests) pins the workflow. No migration, no Render action, nothing under
 | `shellcheck` on every `run:` block | clean |
 | The two PATCH bodies, from the workflow's own `jq` filters on a container shaped like Azure's | image and command changed, `args` dropped, env vars, secret reference and resources unchanged; only the app's sets target port 8000 |
 | Every page, `main` against the branch | not compared: nothing the app serves changed (`app/`, `alembic/`, `scripts/`, `requirements.txt` and the `Dockerfile` are identical to `main`) |
+
+**#61's first deploy** (2026-11-27). The merge didn't start "Deploy to
+Azure": it changed nothing the image is built from. The first run, started
+by hand at 19:23 UTC (run 46056373933), pushed the image and **passed the
+pull check**: `ghcr.io/atreyeed02/keel` came out public, taking this
+public repository's visibility, not private as `docs/DEPLOYING.md`
+expected. It then **failed at "Log in to Azure"** with `AADSTS700213`:
+this repository uses GitHub's immutable subject format, so the token's
+subject was `repo:Atreyeed02@<owner id>/Keel@<repo id>:environment:production-azure`,
+while the Entra app trusted the name-only `repo:Atreyeed02/Keel:...`.
+Nothing in Azure had changed.
+
+- **The login fix**, by hand in Entra at 19:29 UTC: a federated credential
+  for the immutable-ID subject (built from
+  `gh api repos/Atreyeed02/Keel/actions/oidc/customization/sub`) was added
+  and the name-based one deleted, so the app trusts exactly one subject.
+  No GitHub setting changed.
+- **The re-run of the failed job passed**, 19:31–19:34 UTC. It rebuilt
+  the image (digest `sha256:7db20644…`), the migration Job
+  `keel-migrate-hh23wf0` succeeded in 26 s (Neon was already at head), and
+  revision `keel--0000001` came up on port 8000 with
+  `python -m app.serve --no-migrate` and answered `/health` with
+  `{"status":"ok","db":"up"}`. `/`, `/transactions` and `/learn` served
+  Keel's pages, with its CSP. **Keel has run on Azure beside Render since
+  then**, against the same Neon database; Render is still the live site.
+
+**`FORWARDED_ALLOW_IPS=100.100.0.0/17` on the Container App** (2026-11-28,
+by hand, a new revision `keel--0000002`). Measured first (2026-11-27,
+GET probes only): with the default `127.0.0.1`, every request's peer was
+Container Apps' Envoy proxy, from `100.100.0.86` or `100.100.0.129`, so
+every visitor was logged as Envoy, with scheme `http`, and shared one write
+allowance. `100.100.0.0/17` is the platform-reserved block around those
+addresses. After the change, `/health` answered `{"status":"ok","db":"up"}`
+from `keel--0000002`, and the app's image, command, port, secret and other
+env vars were unchanged. Three tagged GET probes (plain, a forged
+`X-Forwarded-For: 203.0.113.7`, a forged `CF-Connecting-IP: 198.51.100.9`)
+and `docs/DEPLOYING.md`'s forged-header write (answered 400) were each
+logged with the caller's own public address as `client`, the one
+`api.ipify.org` reported, and `scheme` `https`. No code changed: the
+Cloudflare step needs a loopback peer, which Envoy never is.
+
+**`docs/azure-proxy-chain`** (this branch) writes that down. Tests for
+the Azure chain in `tests/test_proxy_headers.py` (18 cases): the client is
+the hop Envoy appends, from either Envoy address; the scheme is Envoy's
+`X-Forwarded-Proto`; a forged `X-Forwarded-For`, `CF-Connecting-IP`,
+`True-Client-IP` or `X-Real-IP` changes neither the client nor the write
+limit, including a `CF-Connecting-IP` from a visitor in Cloudflare's
+ranges; without the setting every visitor is Envoy; a peer outside the
+block is believed in nothing. `app/client_address.py`'s docstring gains
+the Azure chain, with no behaviour change. `docs/DEPLOYING.md` gains
+"Client addresses on Azure" (the chain, the value and why, and a
+forged-header check that reads the log with
+`az containerapp logs show ... --tail`), "The subject Entra trusts", and
+a corrected "The package's visibility"; the workflow's comments say the
+same. 511 tests (350 without a database).
 
 **#60, #58 and #59**, Dependabot, merged 2026-11-27 in that order, each
 on `d9f7f72` with both checks green (483 passed, `pip-audit` clean), and CI
@@ -1066,7 +1122,7 @@ copy of Cloudflare's address ranges with the published lists every Monday. A
 fourth, "Demo maintenance", resets the public demo every night (below), and
 a fifth, "Mirror base images", copies the base images to ghcr.io every
 Sunday (#30; Mondays until #38). A sixth, "Deploy to Azure"
-(`chore/deploy-azure`), deploys the image to Azure Container Apps when a
+(#61), deploys the image to Azure Container Apps when a
 merge changes it. Since #13, the workflow files pin their
 actions by commit and run every job on `ubuntu-24.04`. The images both jobs
 pull, Python for the app and Postgres, are pinned by digest and come from
@@ -1161,9 +1217,9 @@ Keel is live on Render + Neon (§1). What is left:
   can find in `python:3.12-slim`;
 - optionally, a `render.yaml` blueprint matching the live settings;
 - the move to Azure Container Apps (DEPLOYING.md, "Azure Container Apps"):
-  the first deploy, once the image's package is public; measuring
-  `FORWARDED_ALLOW_IPS` there; then the cutover from Render. Until then,
-  no migration merges while both copies run against Neon;
+  the cutover from Render, removing Keel's Cloudflare step and the
+  "Cloudflare ranges" workflow with it. Until then, no migration merges
+  while both copies run against Neon;
 - stay on one instance, which both migrate-on-start and the in-memory rate
   limit assume.
 
@@ -1191,9 +1247,9 @@ the `413` for an over-limit form sent without `Content-Length`, and the
 warning when `DATABASE_SSL` and the URL's `sslmode` disagree
 (#43), the v1.0.0 release (#44), and a shorter README and CONTRIBUTING,
 their reference sections moved into `docs/` (#45), Dependabot's round of
-2026-11-19 (#46 to #57) and of 2026-11-27 (#58 to #60), and the Azure
-deploy workflow
-(`chore/deploy-azure`).
+2026-11-19 (#46 to #57) and of 2026-11-27 (#58 to #60), the Azure
+deploy workflow (#61), its first deploy, and `FORWARDED_ALLOW_IPS` measured
+and set on Azure.
 
 **Small fix, not started:** an accurate `Allow` header on a `405`.
 Starlette takes it from the first route that matches the path, so a

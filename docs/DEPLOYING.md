@@ -103,6 +103,9 @@ every Monday and fails when they differ. Run
 copy fails safe: visitors behind an edge in a new range share that edge's
 address until the copy is updated.
 
+**On Azure Container Apps the chain is different**, and so is the value:
+see "Client addresses on Azure" under "Azure Container Apps", below.
+
 **Check it after a deploy.** From PowerShell, find your public address,
 then send a write with forged headers:
 
@@ -270,8 +273,9 @@ Set up by hand, once:
 | Environment `cae-keel` | Consumption only (`--environment-mode ConsumptionOnly`), logs destination `none`. Not an Express environment: Express environments can't run Jobs. |
 | Container App `keel` | External ingress: HTTPS, with HTTP redirected. Target port 8000, Keel's default `PORT`. 0.25 CPU, 0.5 GiB. Single revision mode. Min 0 replicas, so the first request after it has been idle starts one, as on Render's free tier. Max 1 replica: Keel must run as a single instance (above). Command `python -m app.serve --no-migrate`. |
 | Job `keel-migrate` | Manual trigger, replica timeout 600 s, no retries, the same image and resources. Command `python -m alembic upgrade head`. |
-| On both | Secret `database-url`, and env vars `ENVIRONMENT=demo`, `DATABASE_SSL=require` and `DATABASE_URL=secretref:database-url`. `FORWARDED_ALLOW_IPS` isn't set yet (open items, below). |
-| Entra app `keel-github-deploy` | No secret or certificate, only one federated credential, for the subject `repo:Atreyeed02/Keel:environment:production-azure`. Contributor on `rg-keel` and nowhere else. |
+| On both | Secret `database-url`, and env vars `ENVIRONMENT=demo`, `DATABASE_SSL=require` and `DATABASE_URL=secretref:database-url`. |
+| On the app only | `FORWARDED_ALLOW_IPS=100.100.0.0/17` ("Client addresses on Azure", below). The Job serves no requests, so it doesn't need it. |
+| Entra app `keel-github-deploy` | No secret or certificate, only one federated credential, for the subject `repo:Atreyeed02@<owner id>/Keel@<repo id>:environment:production-azure` (below). Contributor on `rg-keel` and nowhere else. |
 | GitHub environment `production-azure` | Deployment branches: `main` only. No required reviewers and no wait timer. Secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`: identifiers, not passwords, kept as secrets so they stay out of the logs. |
 | Package `ghcr.io/atreyeed02/keel` | Public, like `keel-base`, so the app and the job pull with no registry login. |
 
@@ -296,18 +300,31 @@ at every run.
 goes on the Container App and the Job as well as Render, before the merge
 that needs it.
 
-**The package's visibility.** GitHub makes a new package private, and only
-its settings page can change that: no API can. So the workflow's first run
-pushes the image, finds that it can't pull it without a login, and stops
-before anything in Azure changes. Then, once:
+**The subject Entra trusts.** This repository has GitHub's immutable
+subject format turned on, so the OIDC token names the owner and the
+repository by their numeric ids as well as their names:
+`repo:Atreyeed02@<owner id>/Keel@<repo id>:environment:production-azure`.
+The federated credential must hold exactly that string; the older
+`repo:Atreyeed02/Keel:environment:production-azure` is refused with
+`AADSTS700213`. The prefix comes from
+`gh api repos/Atreyeed02/Keel/actions/oidc/customization/sub`
+(`sub_claim_prefix`); add `:environment:production-azure`. The ids don't
+change when the repository or its owner is renamed, so neither does the
+subject.
+
+**The package's visibility.** The app and the Job pull with no registry
+login, so `ghcr.io/atreyeed02/keel` must be public. The workflow's first
+push created it public: it is this public repository's package, and it
+took the repository's visibility. If it is ever made private, the
+workflow's pull check stops the run before anything in Azure changes.
+Only the package's settings page can make it public again, since no API
+can:
 
 1. On GitHub, open the profile's **Packages** tab, then `keel`, then
    **Package settings**.
 2. Under **Danger Zone**, **Change visibility** to **Public**.
 3. Re-run the failed job: open the run, then **Re-run jobs → Re-run failed
    jobs**.
-
-Every later push keeps it public.
 
 ### The deploy workflow
 
@@ -327,8 +344,8 @@ part-way.
 2. **Pull check.** Fails unless the image can be pulled with no login (the
    package's visibility, above).
 3. **Azure login.** `azure/login` with OIDC: GitHub vouches for the job's
-   environment, and Entra trusts that one subject. Nothing that can be
-   leaked is stored.
+   environment, and Entra trusts that one subject (above). Nothing that
+   can be leaked is stored.
 4. **Migrate.** Points `keel-migrate` at the image with the command
    `python -m alembic upgrade head`, starts it, and waits for that run to
    succeed. Any other outcome, or more than 10 minutes, fails the workflow
@@ -351,6 +368,68 @@ resources stay as they are.
 
 **When a run fails**, GitHub emails whoever triggered it: the person who
 merged, or who started it by hand. Open the run and read the failed step.
+
+### Client addresses on Azure: `FORWARDED_ALLOW_IPS`
+
+On Container Apps a visitor's request goes visitor → Envoy, the platform's
+ingress proxy → Keel. There is no Cloudflare. Envoy appends the address it
+saw to `X-Forwarded-For`, so it arrives as `[whatever the client sent...,
+visitor]`, and it overwrites `X-Forwarded-Proto`. This was observed on the
+deployed app on 2026-11-27, and matches Microsoft's ingress documentation.
+The app sets
+
+```
+FORWARDED_ALLOW_IPS=100.100.0.0/17
+```
+
+- **The peer of every request is Envoy**, seen from `100.100.0.86` and
+  `100.100.0.129`, taking turns. They're in `100.100.0.0/17`, a block
+  Microsoft reserves for the platform. No internet client connects from
+  it: it is part of the shared address space `100.64.0.0/10`, which isn't
+  routed on the internet.
+- **A block, not the two addresses:** Envoy runs as several instances, and
+  platform upgrades can move or add them.
+- **No `127.0.0.1`:** nothing reaches the app over loopback on Azure.
+- **`CF-Connecting-IP` is never believed here**, not even from a visitor
+  whose own address is in Cloudflare's ranges. That needs a loopback peer
+  (`app/client_address.py`), and Envoy never is one.
+- **If Envoy ever moves outside the block,** the log shows a `100.100.x`
+  or other `100.64.0.0/10` address as `client`, with `"scheme": "http"`:
+  every visitor shares one write allowance again. That fails safe. Widen
+  the setting to `100.64.0.0/10`.
+
+Without the setting (the default, `127.0.0.1`), every visitor was logged
+as Envoy, with scheme `http`, and shared one write allowance.
+`tests/test_proxy_headers.py` replays this chain. To change the value:
+
+```bash
+az containerapp update -n keel -g rg-keel --set-env-vars FORWARDED_ALLOW_IPS=100.100.0.0/17
+```
+
+That makes a new revision. The deploy workflow's PATCH keeps the app's env
+vars as they are, so a deploy doesn't undo it.
+
+**Check it after a change.** The same forged-header write as on Render
+("Check it after a deploy", above), against the app's address, then the
+app's recent console output:
+
+```powershell
+$KEEL = "https://<keel's address>"
+curl.exe -s https://api.ipify.org          # your public address
+curl.exe -s -o NUL -w "%{http_code}\n" -X POST -H "X-Request-ID: forged-check-1" -H "X-Forwarded-For: 192.0.2.1" -H "True-Client-IP: 192.0.2.2" -H "X-Real-IP: 192.0.2.3" -H "CF-Connecting-IP: 192.0.2.4" "$KEEL/api/transactions"
+az containerapp logs show -n keel -g rg-keel --type console --tail 80 --format text | Select-String forged-check-1
+```
+
+Use `--tail`, not `--follow`: with `--follow` and its output redirected to
+a file, az wrote nothing, not even the tail lines. The `X-Request-ID` picks out the line. With no
+Cloudflare in front, the forged `CF-Connecting-IP` reaches Keel, and this
+check shows it is ignored.
+
+| `client` is | Means | Do |
+|---|---|---|
+| your own public address, with `"scheme": "https"` | **Pass.** | Nothing. |
+| `192.0.2.1` to `.4` | **Fail: a forged header was believed.** | Keel needs a code change; the chain has changed. |
+| a `100.100.x` or other `100.64.0.0/10` address, with `"scheme": "http"` | **Fail: Envoy isn't trusted.** The setting is missing, or Envoy has moved outside the block. Every visitor shares one allowance. | Check the app's env vars; if it's set, widen it to `100.64.0.0/10`. |
 
 ### Running it by hand
 
@@ -384,19 +463,10 @@ current schema. `alembic downgrade` isn't part of a rollback.
 
 ### Open items
 
-- **`FORWARDED_ALLOW_IPS` is still to be measured.** It isn't set, so the
-  default, `127.0.0.1`, applies. Container Apps' ingress is a different
-  chain from Render's: no Cloudflare, and a proxy whose address hasn't been
-  observed. Until it is set, every visitor may share one write allowance and
-  log line address, and `scheme` may read `http`. Redirects are relative,
-  so they're unaffected. Observe the chain on the deployed app, set the
-  variable on the Container App, then run the forged-header check
-  ("Check it after a deploy", above) against the app's address, reading
-  the `request.completed` line from
-  `az containerapp logs show -n keel -g rg-keel --follow` while it runs
-  (below). Never `*`: the app refuses it.
 - **Render remains live until the cutover**, and both copies use the same
-  database. The nightly reset resets it for both.
+  database. The nightly reset resets it for both. Once Render is gone,
+  Keel's Cloudflare step and the "Cloudflare ranges" workflow have no live
+  path left: remove them in the cutover's pull request.
 - **Don't merge a migration while both run against Neon.** The merge starts
   Render's deploy, which migrates when it starts, and this workflow's
   migration at about the same time. Alembic takes no lock, so both could
@@ -404,16 +474,17 @@ current schema. `alembic downgrade` isn't part of a rollback.
   until the cutover.
 - **No logs are kept.** With logs destination `none`, a container's output
   goes nowhere once it stops: a failed migration shows only its status.
-  `az containerapp logs show -n keel -g rg-keel --follow` streams a running
-  replica's output. Keeping logs needs a Log Analytics workspace, which
-  costs money.
+  `az containerapp logs show -n keel -g rg-keel --type console --tail 80`
+  shows a running replica's recent output (`--follow` streams it, but only
+  to a terminal). Keeping logs needs a Log Analytics workspace, which costs
+  money.
 
 ## Pre-deploy checklist
 
 - [ ] `ENVIRONMENT=production` (or `demo` for the public demo) and `DATABASE_URL` set on the host.
 - [ ] `DATABASE_SSL=require` (or stricter), or `sslmode=require` in `DATABASE_URL`. The app refuses to start without one.
 - [ ] `DATABASE_URL` has no query parameters other than `sslmode` and `channel_binding=prefer`. Neon's URLs end in `&channel_binding=require`: remove it or change it to `prefer`, or the app refuses to start.
-- [ ] `FORWARDED_ALLOW_IPS` set to the proxies' addresses and networks (on Render, `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`, above). The app refuses to start on `*` or an empty value.
+- [ ] `FORWARDED_ALLOW_IPS` set to the proxies' addresses and networks (on Render, `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`; on Azure Container Apps, `100.100.0.0/17`; above). The app refuses to start on `*` or an empty value.
 - [ ] Health check on `/health`, checking the body, not just the status.
 - [ ] Exactly one instance, with autoscaling off (above: migrations on startup, and the in-memory rate limit).
 - [ ] A daily job for `python -m scripts.prune_idempotency_keys --yes`, unless the ledger is reset more often than every 30 days, as the public demo is.
