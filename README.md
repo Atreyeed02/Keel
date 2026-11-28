@@ -3,9 +3,9 @@
 **A double-entry ledger built on an append-only event log: every posting
 must balance, and every balance can be rebuilt from history.**
 
-**Live demo: [keel-htwz.onrender.com](https://keel-htwz.onrender.com)**.
-It runs on Render's free tier, so the first visit after a quiet spell can
-take about a minute to wake up. The demo data resets every night.
+**Live demo: [keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io](https://keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io)**.
+It runs on Azure Container Apps with one instance always on, so there's no
+wait for it to wake up. The demo data resets every night.
 
 | | |
 |---|---|
@@ -39,7 +39,8 @@ take about a minute to wake up. The demo data resets every night.
 
 Python 3.12 · FastAPI on Starlette · SQLAlchemy 2.1 Core with asyncpg ·
 Alembic · PostgreSQL 16 · Jinja2 server-rendered pages with two small
-scripts · Docker · GitHub Actions · deployed on Render with Neon Postgres
+scripts · Docker · GitHub Actions · deployed on Azure Container Apps with
+Neon Postgres
 
 ## Why I built this
 
@@ -96,9 +97,9 @@ skipped, not failed. What each test file covers:
   [database model](docs/HOW-IT-WORKS.md#database-model))
 - **Two interfaces, one domain.** Server-rendered pages and a JSON API under
   `/api/`. ([docs/API.md](docs/API.md))
-- **One container.** The image migrates, then serves. It runs on Render with
-  Neon Postgres, deploys from `main` on every merge, and the demo resets
-  nightly. ([docs/DEPLOYING.md](docs/DEPLOYING.md))
+- **One container.** The image migrates, then serves. It runs on Azure
+  Container Apps with Neon Postgres, deploys from `main` on every merge, and
+  the demo resets nightly. ([docs/DEPLOYING.md](docs/DEPLOYING.md))
 
 ## Documentation
 

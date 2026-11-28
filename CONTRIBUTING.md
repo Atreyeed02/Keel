@@ -1,7 +1,8 @@
 # Contributing to Keel
 
 `main` is production: every commit merged into it deploys automatically to
-the public demo on Render, with no manual step in between. These rules keep
+the public demo on Azure Container Apps (and to Render, a backup until it is
+switched off), with no manual step in between. These rules keep
 that safe. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has each of them in
 full, with the tests, the project layout and how to review Dependabot's
 pull requests.
@@ -29,7 +30,7 @@ pull requests.
    `0.0.0.0`, `GET /health`, the `Dockerfile` at the root, the unprivileged
    `keel` user.
 4. **Call out host configuration changes** at the top of the description:
-   **"Render action needed: set X before merging"**.
+   **"Host action needed: set X before merging"**.
 5. **Stay within 512 MB of memory.**
 6. **Remove temporary diagnostics completely**, never behind a flag.
 7. **Dependabot pull requests** get the same checks and approval; never

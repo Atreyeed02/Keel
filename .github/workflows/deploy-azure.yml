@@ -6,8 +6,8 @@ name: Deploy to Azure
 # live database. docs/DEPLOYING.md's "Azure Container Apps" section has the
 # setup, how to run it by hand and how to roll back.
 #
-# Render keeps serving the live site from main until the cutover; this
-# deploys a second copy beside it, against the same Neon database.
+# This is the live deployment. Render still deploys the same main as a
+# backup, against the same Neon database, until it is switched off.
 #
 # How the job reaches Azure:
 # - OIDC only. azure/login trades this run's GitHub token for an Entra token,
