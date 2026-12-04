@@ -1,7 +1,7 @@
 # What the image runs, and nothing else. The test and lint tools are in
 # requirements-dev.txt, which the Dockerfile never installs.
 
-fastapi==0.163.1
+fastapi==0.165.0
 # Transitive via fastapi, which allows any version from 1.44.0 up. 1.46.0
 # (2026-12-04) changed _logs.get_logger, and fastapi's telemetry then fails
 # every request with a 500, so stay below 1.46 until fastapi supports it.
@@ -14,12 +14,12 @@ sqlalchemy[asyncio]==2.1.8
 alembic==1.20.1
 asyncpg==0.32.0
 psycopg[binary]==3.3.9
-pydantic==2.14.3
+pydantic==2.14.4
 pydantic-settings==2.16.3
 python-dotenv==1.2.4
 jinja2==3.1.6
-python-multipart==0.0.33
+python-multipart==0.0.34
 # Transitive via uvicorn[standard], so it is in the image either way; pinned
 # here so the image gets the version CI tests and pip-audit checks. The tests
 # also read the workflows with it.
-pyyaml==6.0.3
+pyyaml==6.0.4
