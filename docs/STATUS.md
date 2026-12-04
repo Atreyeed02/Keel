@@ -121,6 +121,33 @@ and 10 transactions, and the live site showed both currencies balanced.
 So on Neon the app's database role can disable the append-only trigger,
 which the reset needs.
 
+**`fix/pin-opentelemetry-api`** (this branch) pins opentelemetry-api below
+1.46. opentelemetry-api 1.46.0 was uploaded to PyPI on 2026-12-04 at 17:20
+UTC. fastapi 0.163.1 requires `opentelemetry-api>=1.44.0` with no upper
+bound, and nothing here pinned it, so a fresh install took 1.46.0. Its
+`_logs.get_logger` no longer accepts the arguments fastapi's telemetry
+passes, so every request raised `TypeError: get_logger() takes 1 positional
+argument but 3 positional arguments (and 1 keyword-only argument) were
+given` and answered 500.
+
+- **Seen:** a fresh install of `main` (`a8d796e`), tested against
+  Postgres, gave 234 failed, 273 passed, 4 errors. CI on #69 failed both
+  checks the same way: `lint-and-test` with 216 failed, 262 passed, 4
+  errors, and `docker-smoke` with "/health never returned 200 within 180s".
+  With `opentelemetry-api==1.45.3` installed by hand, `main` passed 511.
+- **Not affected:** the live app. It runs the image built for #65 on
+  2026-11-28 (revision `keel--0000004`), and its `/health` answered
+  `{"status":"ok","db":"up"}` at 20:43 UTC on 2026-12-04.
+- **The pin:** `opentelemetry-api==1.45.3` in `requirements.txt`, so the
+  image check in `docker-smoke` confirms the version too. It gets Dependabot
+  pull requests of its own, like sqlalchemy and uvicorn. fastapi 0.165.0
+  (#68) makes the same call, so the pin stays until a fastapi release works
+  with 1.46.
+- **Checked on this branch:** a fresh install of `requirements-dev.txt`
+  installs opentelemetry-api 1.45.3; `pip check` and
+  `pip-audit --strict` are clean; ruff is clean; `pytest` against
+  compose's Postgres image gives 511 passed.
+
 **#61, `chore/deploy-azure`**, merged 2026-11-27 as `a341e6a`, adds automatic deployment to Azure Container
 Apps, where a second copy of Keel is being prepared to take over from
 Render. The new "Deploy to Azure" workflow
