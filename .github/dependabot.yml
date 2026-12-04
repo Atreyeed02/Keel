@@ -26,10 +26,11 @@ updates:
       # one group so a bump never splits them and leaves starlette outside
       # fastapi's range. pyyaml comes in through uvicorn[standard] and is
       # pinned so the image gets the tested version.
-      # sqlalchemy and uvicorn are left out on purpose: each gets a pull
-      # request of its own, because their updates need a closer review
-      # (the engine and the migrations; the proxy-header handling in
-      # app/client_address.py).
+      # sqlalchemy, uvicorn and opentelemetry-api are left out on purpose:
+      # each gets a pull request of its own, because their updates need a
+      # closer review (the engine and the migrations; the proxy-header
+      # handling in app/client_address.py; whether fastapi's telemetry
+      # works with it, which 1.46.0 broke).
       runtime:
         patterns:
           - fastapi
@@ -55,8 +56,8 @@ updates:
       security:
         applies-to: security-updates
         patterns: ["*"]
-    # sqlalchemy, uvicorn and every major version get pull requests of
-    # their own.
+    # sqlalchemy, uvicorn, opentelemetry-api and every major version get
+    # pull requests of their own.
 
   # The Dockerfile's python, from the ghcr.io mirror, pinned by digest. Only
   # digest updates: the minor version stays 3.12, which the workflows'

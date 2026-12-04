@@ -2,6 +2,10 @@
 # requirements-dev.txt, which the Dockerfile never installs.
 
 fastapi==0.163.1
+# Transitive via fastapi, which allows any version from 1.44.0 up. 1.46.0
+# (2026-12-04) changed _logs.get_logger, and fastapi's telemetry then fails
+# every request with a 500, so stay below 1.46 until fastapi supports it.
+opentelemetry-api==1.45.3
 # Transitive via fastapi, pinned so the version that closes its advisories
 # is what gets installed, not whatever fastapi's range happens to resolve to.
 starlette==1.10.0
