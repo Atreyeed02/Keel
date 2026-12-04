@@ -5,8 +5,8 @@
 # Dependabot on shared addresses. Pinned by digest, so the base image
 # changes only through a pull request that bumps it, which Dependabot opens
 # weekly when the mirror's tag moves (.github/dependabot.yml);
-# docker-compose.yml pins postgres the same way. Render builds this file,
-# so it pulls from here too.
+# docker-compose.yml pins postgres the same way. The "Deploy to Azure"
+# workflow builds this file, so it pulls from here too.
 FROM ghcr.io/atreyeed02/keel-base/python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
 # No .pyc files (the code is read-only to the app's user), and unbuffered
