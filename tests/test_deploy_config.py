@@ -602,9 +602,10 @@ def test_dependabot_covers_every_pinned_ecosystem():
     # fastapi caps starlette's range, so they always move in the same pull request
     runtime = updates["pip"]["groups"]["runtime"]["patterns"]
     assert {"fastapi", "starlette"} <= set(runtime)
-    # sqlalchemy and uvicorn get pull requests of their own; every other
-    # pinned requirement belongs to exactly one version-update group
-    alone = {"sqlalchemy", "uvicorn"}
+    # sqlalchemy, uvicorn and opentelemetry-api get pull requests of their
+    # own; every other pinned requirement belongs to exactly one
+    # version-update group
+    alone = {"sqlalchemy", "uvicorn", "opentelemetry-api"}
     names = _requirement_names("requirements.txt") + _requirement_names("requirements-dev.txt")
     groups = [
         set(group["patterns"])
