@@ -1,14 +1,13 @@
 # Deploying Keel
 
 Keel is one Docker image plus a Postgres database, so it runs on any host
-that runs an image and provides Postgres: Render, Railway, Fly.io and the
-like. Nothing here is specific to one of them.
+that runs an image and provides Postgres: Azure Container Apps, Railway,
+Fly.io and the like. Nothing outside "Azure Container Apps" is specific to
+one of them.
 
 **Where the public demo runs:** Azure Container Apps, at
 https://keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io
-("Azure Container Apps", below). Render, where it ran first, runs the same
-`main` as a backup until it is switched off. Its instructions are kept
-until then, marked **Render (backup, being retired)**.
+("Azure Container Apps", below). It is the only deployment.
 
 **Build** from the `Dockerfile`. The compose files are for running locally
 and are not part of a deployment. The base image is pulled from
@@ -51,7 +50,7 @@ check the status code, know that it will not notice a lost database.
 | `DATABASE_URL` | **yes** | The Postgres URL. `postgres://`, `postgresql://` and `postgresql+asyncpg://` all work, with or without `?sslmode=...`. The only query parameters accepted are `sslmode` and `channel_binding`, and `channel_binding` only as `prefer` or `disable`. The app's driver, asyncpg, can't do channel binding, so `channel_binding=require`, which Neon puts in the URLs it gives you, stops startup: remove it or change it to `prefer`. Any other parameter (`application_name`, `connect_timeout`, `options`, ...) also stops startup, because asyncpg would fail on every connection. |
 | `ENVIRONMENT` | **yes**: `production`, or `demo` for the public demo | Either refuses to start if `DATABASE_URL` is unset or is the local `ledger:ledger@db` default, if the database connection is not encrypted (`DATABASE_SSL`, below), or if `FORWARDED_ALLOW_IPS` is `*` or empty. `demo` also shows a notice on every page saying this is a public demo that resets nightly, linking to the overview's "try it" steps, and is the only environment `scripts.reset_demo_data` will run in. |
 | `PORT` | set by most hosts | Where the server listens. Default 8000. |
-| `FORWARDED_ALLOW_IPS` | **yes** behind a proxy | Proxies whose `X-Forwarded-For` / `-Proto` are believed, as addresses and networks. It decides who the client is: in the logs, and for the write rate limit. On Render: `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` (below). Default `127.0.0.1`. `production` and `demo` refuse to start on `*`, alone or in a list, or on an empty value. |
+| `FORWARDED_ALLOW_IPS` | **yes** behind a proxy | Proxies whose `X-Forwarded-For` / `-Proto` are believed, as addresses and networks. It decides who the client is: in the logs, and for the write rate limit. On Azure Container Apps: `100.100.0.0/17` ("Client addresses on Azure", below). Default `127.0.0.1`. `production` and `demo` refuse to start on `*`, alone or in a list, or on an empty value. |
 | `WRITE_RATE_LIMIT`, `WRITE_RATE_WINDOW_SECONDS` | no | Writes (any method but `GET`, `HEAD`, `OPTIONS`) one client may make in any window, forms and API alike; past that, `429` with `Retry-After`. Reads are not limited. Default 30 per 60 seconds; `WRITE_RATE_LIMIT=0` turns it off. |
 | `DATABASE_SSL` | **yes** in `production` and `demo`, unless the URL has `sslmode` | `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`. If the URL has an `sslmode` too, the stricter of the two is used, so neither can weaken the other, and when they differ the app logs a `db.ssl_mode_conflict` warning at start naming both. Unset: whatever the URL says, else the driver default. `production` and `demo` refuse to start unless the result is `require`, `verify-ca` or `verify-full`: with no mode, or `disable`, `allow` or `prefer`, the connection can be plaintext. |
 | `MAX_ACCOUNTS`, `MAX_TRANSACTIONS` | no | The most accounts and transactions the ledger will hold. A write that would add one more is a `409` (`ledger_full`), form or API; replays are still answered. Default 200 and 2000, sized for a 0.5 GB database (below). `0` means no cap, which a real ledger wants. |
@@ -71,83 +70,6 @@ under 200 MB. Concurrent writes can overshoot a cap by the few that were
 already in flight when it was reached. Raising `MAX_REQUEST_BODY_BYTES`
 raises the worst case with it.
 
-## Render (backup, being retired): `FORWARDED_ALLOW_IPS` behind Cloudflare
-
-This section applies only to Render, kept as a backup until it is switched
-off. The live deployment's chain and value are in "Client addresses on
-Azure", below.
-
-On Render, a visitor's request goes visitor → Cloudflare → Render's load
-balancer → Render's proxy inside the container, on `127.0.0.1` → Keel. Each
-hop appends to `X-Forwarded-For`, so it arrives as `[whatever the client
-sent..., visitor, Cloudflare edge, Render 10.x hop]`, and Cloudflare sets
-`CF-Connecting-IP` to the visitor's address. This was observed on the live
-service on 2026-10-03. Set
-
-```
-FORWARDED_ALLOW_IPS=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
-```
-
-- `127.0.0.1` is Render's proxy, the peer of every public request.
-- `10.0.0.0/8` covers the hop Render's load balancer appends after
-  Cloudflare's. The other two private ranges are there for the same kind of
-  hop. No internet client connects from any of them.
-
-Keel reads `X-Forwarded-For` from the right, past those hops, and stops at
-the first one it doesn't trust: the Cloudflare edge. Because that hop is in
-Cloudflare's published ranges and the peer was loopback, Keel takes the client
-from `CF-Connecting-IP`, which only Cloudflare sets. A client that sends its
-own gets a 403 from Cloudflare. `True-Client-IP` and `X-Real-IP` are never
-read. `app/client_address.py` has the rule, and `docs/ARCHITECTURE.md` §5.21
-explains why none of these headers can be forged, including by reaching
-Render around Cloudflare, and what risk is left.
-
-**Not `*`.** With `*`, the header's *leftmost* address is taken, and the
-client writes that itself. Any client could then name a new address with
-every request and never be rate limited.
-
-**Cloudflare's ranges** are copied into `app/client_address.py`. The
-"Cloudflare ranges" workflow compares them with Cloudflare's published lists
-every Monday and fails when they differ. Run
-`python -m scripts.check_cloudflare_ranges` to see what changed. A stale
-copy fails safe: visitors behind an edge in a new range share that edge's
-address until the copy is updated.
-
-**On Azure Container Apps the chain is different**, and so is the value:
-see "Client addresses on Azure" under "Azure Container Apps", below.
-
-**Check it after a deploy to Render.** From PowerShell, find your public address,
-then send a write with forged headers:
-
-```powershell
-$KEEL = "https://<service>.onrender.com"
-curl.exe -s https://api.ipify.org          # your public address
-curl.exe -s -o NUL -w "%{http_code}\n" -X POST -H "X-Forwarded-For: 192.0.2.1" -H "True-Client-IP: 192.0.2.2" -H "X-Real-IP: 192.0.2.3" "$KEEL/api/transactions"
-```
-
-The write is refused with a 400 (`missing_idempotency_key`). That's fine:
-it's still logged, and still counted by the rate limit. Find that request's
-`request.completed` line in Render's logs and look at `client`. Compare it
-with the address `api.ipify.org` showed from the same machine and shell; a
-network with several exits can show different ones to different programs.
-
-| `client` is | Means | Do |
-|---|---|---|
-| your own public address | **Pass.** | Nothing. |
-| `192.0.2.1`, `.2` or `.3` | **Fail: a forged header was believed.** Any client can pick its own address and a fresh write allowance, so the rate limit protects nothing (the caps still bound the database). | Keel needs a code change; Render's chain has changed. |
-| a Cloudflare address (e.g. `172.64.x`–`172.71.x`), with `"scheme": "https"` | **Fail: `CF-Connecting-IP` was not used.** Every visitor behind that edge shares one allowance. | Run `python -m scripts.check_cloudflare_ranges`. If the edge's range is missing, update `CLOUDFLARE_NETWORKS`. |
-| a `10.x` address | **Fail: `10.0.0.0/8` is not trusted**, so Render's hop is taken for the client. | Set `FORWARDED_ALLOW_IPS` as above, and redeploy. |
-| `127.0.0.1`, with `"scheme": "http"` | **Fail: `127.0.0.1` is not trusted**, or the setting is not in effect. Every client shares one allowance. | Set `FORWARDED_ALLOW_IPS` as above, and redeploy. |
-
-Adding `-H "CF-Connecting-IP: 192.0.2.4"` to the request should get a 403
-from Cloudflare (`Server: cloudflare`) before it reaches Keel.
-
-A passing line looks like this:
-
-```jsonc
-{"ts": "...", "level": "INFO", "logger": "keel", "event": "request.completed", "request_id": "...", "method": "POST", "path": "/api/transactions", "status": 400, "client": "203.0.113.50", "scheme": "https", "duration_ms": 4.1}
-```
-
 ## Scheduled and one-off jobs
 
 Run these with the same image and environment as the app, from the host's
@@ -164,9 +86,8 @@ cron or scheduled-job feature, or its one-off shell:
 
 The "Demo maintenance" workflow (`.github/workflows/demo-maintenance.yml`)
 resets the public demo every day at 21:43 UTC by running
-`python -m scripts.reset_demo_data --yes` on GitHub Actions (it started
-there because Render's free tier has no cron jobs). The job connects to Neon
-directly, so it neither needs nor calls the app, on Azure or on Render, and
+`python -m scripts.reset_demo_data --yes` on GitHub Actions. The job
+connects to Neon directly, so it neither needs nor calls the app, and
 nothing about it changes with the host.
 
 **Why daily.** At the default write limit, one client can fill the
@@ -202,7 +123,7 @@ not a repository secret. Do this once, before the workflow's first run:
    no repository secret named `DATABASE_URL`. Every workflow could read one.
 
 When the database password changes, update this secret as well as the
-app's on Azure ("The database URL", below) and, while it runs, Render's.
+app's on Azure ("The database URL", below).
 
 **Keeping the URL out of the logs.** The repository is public, and so are
 its workflow logs.
@@ -233,8 +154,8 @@ and use **Re-run jobs** once the cause is fixed, or leave it to the next
 night's run.
 
 **The 60-day pause.** In a public repository, GitHub disables scheduled
-workflows after 60 days without repository activity, this one,
-"Cloudflare ranges" and "Mirror base images" alike. A disabled workflow
+workflows after 60 days without repository activity, this one and
+"Mirror base images" alike. A disabled workflow
 doesn't run, so it has no failure to email: no email doesn't mean the reset
 ran. Push a commit at
 least every 60 days. If it has been paused, re-enable it under **Actions →
@@ -270,10 +191,8 @@ branch `main`, or `gh workflow run demo-maintenance.yml --ref main` and then
 
 **This is the live deployment**: the public demo, at
 https://keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io.
-Render, where Keel ran first, keeps running the same `main` as a backup,
-against the same Neon database, until it is switched off (open items,
-below). The "Deploy to Azure" workflow
-(`.github/workflows/deploy-azure.yml`) deploys the Azure copy;
+The "Deploy to Azure" workflow
+(`.github/workflows/deploy-azure.yml`) deploys it;
 `tests/test_deploy_azure.py` fails CI if its triggers, permissions,
 credentials, step order or health check change.
 
@@ -293,11 +212,11 @@ Set up by hand, once:
 | GitHub environment `production-azure` | Deployment branches: `main` only. No required reviewers and no wait timer. Secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`: identifiers, not passwords, kept as secrets so they stay out of the logs. |
 | Package `ghcr.io/atreyeed02/keel` | Public, like `keel-base`, so the app and the job pull with no registry login. |
 
-**The database URL** is the same one Render uses: Neon's direct endpoint,
-with `sslmode=require` and without `channel_binding=require`. It is stored
-only as the Container Apps secret `database-url`; it never passes through
-GitHub. When the database password changes, update it on Render, in the
-`production-demo` environment and on both of these, from a shell where
+**The database URL** is Neon's direct endpoint, with `sslmode=require` and
+without `channel_binding=require`. It is stored only as the Container Apps
+secret `database-url`; it never passes through GitHub. When the database
+password changes, update it in the `production-demo` environment and on
+both of these, from a shell where
 `DATABASE_URL` holds the new URL:
 
 ```bash
@@ -311,8 +230,7 @@ The app reads the secret when it starts, hence the restart. The job reads it
 at every run.
 
 **A new required environment variable**, or a change to what one must hold,
-goes on the Container App and the Job as well as Render, before the merge
-that needs it.
+goes on the Container App and the Job, before the merge that needs it.
 
 **The subject Entra trusts.** This repository has GitHub's immutable
 subject format turned on, so the OIDC token names the owner and the
@@ -386,7 +304,7 @@ merged, or who started it by hand. Open the run and read the failed step.
 ### Client addresses on Azure: `FORWARDED_ALLOW_IPS`
 
 On Container Apps a visitor's request goes visitor → Envoy, the platform's
-ingress proxy → Keel. There is no Cloudflare. Envoy appends the address it
+ingress proxy → Keel. Envoy appends the address it
 saw to `X-Forwarded-For`, so it arrives as `[whatever the client sent...,
 visitor]`, and it overwrites `X-Forwarded-Proto`. This was observed on the
 deployed app on 2026-11-27, and matches Microsoft's ingress documentation.
@@ -404,9 +322,12 @@ FORWARDED_ALLOW_IPS=100.100.0.0/17
 - **A block, not the two addresses:** Envoy runs as several instances, and
   platform upgrades can move or add them.
 - **No `127.0.0.1`:** nothing reaches the app over loopback on Azure.
-- **`CF-Connecting-IP` is never believed here**, not even from a visitor
-  whose own address is in Cloudflare's ranges. That needs a loopback peer
-  (`app/client_address.py`), and Envoy never is one.
+- **No other header is read.** `True-Client-IP`, `X-Real-IP` and
+  `CF-Connecting-IP` reach Keel as the client sent them, and
+  `app/client_address.py` ignores them all.
+- **Not `*`.** With `*`, the header's *leftmost* address is taken, and the
+  client writes that itself. Any client could then name a new address with
+  every request and never be rate limited.
 - **If Envoy ever moves outside the block,** the log shows a `100.100.x`
   or other `100.64.0.0/10` address as `client`, with `"scheme": "http"`:
   every visitor shares one write allowance again. That fails safe. Widen
@@ -423,9 +344,9 @@ az containerapp update -n keel -g rg-keel --set-env-vars FORWARDED_ALLOW_IPS=100
 That makes a new revision. The deploy workflow's PATCH keeps the app's env
 vars as they are, so a deploy doesn't undo it.
 
-**Check it after a change.** The same forged-header write as on Render
-("Check it after a deploy to Render", above), against the app's address, then the
-app's recent console output:
+**Check it after a change.** From PowerShell, find your public address,
+send a write with forged headers to the app's address, then read the app's
+recent console output:
 
 ```powershell
 $KEEL = "https://<keel's address>"
@@ -435,15 +356,24 @@ az containerapp logs show -n keel -g rg-keel --type console --tail 80 --format t
 ```
 
 Use `--tail`, not `--follow`: with `--follow` and its output redirected to
-a file, az wrote nothing, not even the tail lines. The `X-Request-ID` picks out the line. With no
-Cloudflare in front, the forged `CF-Connecting-IP` reaches Keel, and this
-check shows it is ignored.
+a file, az wrote nothing, not even the tail lines. The `X-Request-ID` picks
+out the line. The write is refused with a 400 (`missing_idempotency_key`).
+That's fine: it's still logged, and still counted by the rate limit. Look
+at the line's `client`, and compare it with the address `api.ipify.org`
+showed from the same machine and shell; a network with several exits can
+show different ones to different programs.
 
 | `client` is | Means | Do |
 |---|---|---|
 | your own public address, with `"scheme": "https"` | **Pass.** | Nothing. |
 | `192.0.2.1` to `.4` | **Fail: a forged header was believed.** | Keel needs a code change; the chain has changed. |
 | a `100.100.x` or other `100.64.0.0/10` address, with `"scheme": "http"` | **Fail: Envoy isn't trusted.** The setting is missing, or Envoy has moved outside the block. Every visitor shares one allowance. | Check the app's env vars; if it's set, widen it to `100.64.0.0/10`. |
+
+A passing line looks like this:
+
+```jsonc
+{"ts": "...", "level": "INFO", "logger": "keel", "event": "request.completed", "request_id": "forged-check-1", "method": "POST", "path": "/api/transactions", "status": 400, "client": "203.0.113.50", "scheme": "https", "duration_ms": 4.1}
+```
 
 ### Running it by hand
 
@@ -456,7 +386,7 @@ only.
 ### Rolling back
 
 **The usual way:** revert the change on `main` with a pull request. Its
-merge deploys the reverted code, here as on Render.
+merge deploys the reverted code.
 
 **Faster, while that pull request waits:** point the app at an earlier
 build. Every build is tagged with its commit's SHA:
@@ -477,16 +407,6 @@ current schema. `alembic downgrade` isn't part of a rollback.
 
 ### Open items
 
-- **Render runs as a backup until it is switched off**, from the same
-  `main` and against the same database. The nightly reset resets it for
-  both. Once Render is gone, Keel's Cloudflare step and the "Cloudflare
-  ranges" workflow have no live path left: remove them in that pull
-  request, with the Render sections of this guide.
-- **Don't merge a migration while both run against Neon.** The merge starts
-  Render's deploy, which migrates when it starts, and this workflow's
-  migration at about the same time. Alembic takes no lock, so both could
-  apply the same migration at once. Hold pull requests with migrations
-  until the cutover.
 - **No logs are kept.** With logs destination `none`, a container's output
   goes nowhere once it stops: a failed migration shows only its status.
   `az containerapp logs show -n keel -g rg-keel --type console --tail 80`
@@ -499,7 +419,7 @@ current schema. `alembic downgrade` isn't part of a rollback.
 - [ ] `ENVIRONMENT=production` (or `demo` for the public demo) and `DATABASE_URL` set on the host.
 - [ ] `DATABASE_SSL=require` (or stricter), or `sslmode=require` in `DATABASE_URL`. The app refuses to start without one.
 - [ ] `DATABASE_URL` has no query parameters other than `sslmode` and `channel_binding=prefer`. Neon's URLs end in `&channel_binding=require`: remove it or change it to `prefer`, or the app refuses to start.
-- [ ] `FORWARDED_ALLOW_IPS` set to the proxies' addresses and networks (on Render, `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`; on Azure Container Apps, `100.100.0.0/17`; above). The app refuses to start on `*` or an empty value.
+- [ ] `FORWARDED_ALLOW_IPS` set to the proxies' addresses and networks (on Azure Container Apps, `100.100.0.0/17`; above). The app refuses to start on `*` or an empty value.
 - [ ] Health check on `/health`, checking the body, not just the status.
 - [ ] Exactly one instance, with autoscaling off (above: migrations on startup, and the in-memory rate limit).
 - [ ] A daily job for `python -m scripts.prune_idempotency_keys --yes`, unless the ledger is reset more often than every 30 days, as the public demo is.

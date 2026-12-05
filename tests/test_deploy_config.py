@@ -54,7 +54,7 @@ HOSTED = {
 @pytest.mark.parametrize(
     "url",
     [
-        "postgres://u:p@db.example.com:5432/keel",  # Heroku, Render, Fly
+        "postgres://u:p@db.example.com:5432/keel",  # Heroku, Fly
         "postgresql://u:p@db.example.com:5432/keel",  # Railway, libpq's own spelling
         "postgresql+asyncpg://u:p@db.example.com:5432/keel",  # this app's own
         "postgresql+psycopg://u:p@db.example.com:5432/keel",
@@ -683,7 +683,6 @@ def test_only_ci_installs_the_test_tools():
     (audit,) = [run for run in lint_and_test if "pip-audit --strict" in run]
     assert "pip-audit --strict -r requirements.txt -r requirements-dev.txt" in audit
     assert installs("demo-maintenance.yml", "reset") == ["pip install -r requirements.txt"]
-    assert installs("cloudflare-ranges.yml", "compare") == ["pip install -r requirements.txt"]
     # docker-smoke checks what actually got into the image
     runs = [s.get("run", "") for s in steps("ci.yml", "docker-smoke")]
     assert any("python3 .github/scripts/check_image_packages.py" in run for run in runs)

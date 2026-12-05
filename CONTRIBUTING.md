@@ -1,8 +1,8 @@
 # Contributing to Keel
 
 `main` is production: every commit merged into it deploys automatically to
-the public demo on Azure Container Apps (and to Render, a backup until it is
-switched off), with no manual step in between. These rules keep
+the public demo on Azure Container Apps, with no manual step in between.
+These rules keep
 that safe. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has each of them in
 full, with the tests, the project layout and how to review Dependabot's
 pull requests.

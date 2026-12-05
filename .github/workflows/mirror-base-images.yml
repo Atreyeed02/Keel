@@ -2,8 +2,9 @@ name: Mirror base images
 
 # Copies the two official base images (Docker's python and postgres, as
 # published on ECR Public) to this repository's GitHub container registry,
-# byte for byte, so CI, Render and Dependabot pull from ghcr.io instead of
-# ECR Public, whose anonymous limits fail them on shared addresses. The copy
+# byte for byte, so CI, the Azure deploy and Dependabot pull from ghcr.io
+# instead of ECR Public, whose anonymous limits fail them on shared
+# addresses. The copy
 # keeps the image's digest, so a pin on the mirror names exactly the same
 # image as the official one; the job fails if it ever does not. Each copy
 # moves the mirror's tag to the official tag's current digest, and

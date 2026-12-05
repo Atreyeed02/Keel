@@ -605,7 +605,7 @@ violation.
 ```
 app/
 ├── api/health.py      HTTP: liveness + DB connectivity
-├── client_address.py  who the client is, behind proxies and Cloudflare (§5.21)
+├── client_address.py  who the client is, behind the host's proxy (§5.21)
 ├── db/schema.py       SQLAlchemy Core table definitions
 ├── db/engine.py       async engine, connection helpers
 ├── domain/ledger.py   double-entry invariant + posting
@@ -1486,7 +1486,7 @@ workflow runs it every night (§5.13).
 | `test_overview.py` | partly | the equation per currency, in currency order, without currencies that have no entries, with a loss negative and "Doesn't hold" if it didn't; the steps' links to the filled-in form, the oldest account of a name, none without every account; the notes, only for 1–3 and only on the demo; each step's form, its note kept through a redraw and a refusal; the first step posting, the equation still holding; every term on the demo's overview once (§5.7, §5.8) |
 | `test_account_detail.py` | partly | an account's page: oldest first across both sides, each column's count and total the whole account's on every page, each entry's one link and its other side, why the normal side for each type, the sum the right way round, a balance below zero with a minus sign and what it means, a new account with no entries, paging and past the end, the 404 page for an unknown or malformed id (the reset sentence only on the demo), the links from the chart of accounts, a transaction's page and the event log, its terms once each, its event's page of the log |
 | `test_stylesheet.py` | no | every animation in `keel.css` has a finite iteration count, and the reduced-motion block, the last `@media` in the file, stops every animation and transition; no selector is styled in two top-level rules unless listed with its reason (§5.8) |
-| `test_proxy_headers.py` | no | forwarded headers from trusted and untrusted peers; the Render chain behind Cloudflare, `CF-Connecting-IP` believed only when it can be, forged headers changing nothing; separate write limits per client, none gained by forging (§5.21) |
+| `test_proxy_headers.py` | no | forwarded headers from trusted and untrusted peers; the Azure chain behind Envoy, forged `X-Forwarded-For`, `CF-Connecting-IP`, `True-Client-IP` and `X-Real-IP` changing nothing; separate write limits per client, none gained by forging (§5.21) |
 | `test_head.py` | partly | `HEAD` with `GET`'s status and headers and no body, on every page and API read against Postgres and a few without it; no body below httpx either; logged as `HEAD`; `405` where there is no `GET`; static files unchanged; no `head` operations in the schema (§5.22) |
 | `test_rate_limit.py` | no | 429 with an exact `Retry-After`, the shared form/API allowance, refused writes not counted and never reaching the app, reads unlimited, per-address and per-/64 keys, the 429 logged and with security headers, `0`, idle clients forgotten (§5.19) |
 | `test_capacity.py` | mostly | both caps through both interfaces, nothing written on refusal, replays at the cap, a refused key posting once there is room, `0`, uncapped scripts (§5.20) |
@@ -1530,8 +1530,8 @@ no login. Each image is pinned by its index digest. The mirror copies the
 image byte for byte, so the digest is the one Docker Hub's and ECR Public's
 tags pointed to, and DEVELOPMENT.md has the one command that confirms a new
 digest is in Docker's own repository before its bump is approved.
-Production builds this Dockerfile (the "Deploy to Azure" workflow, and
-Render while it runs as the backup), so production pulls from the mirror
+Production builds this Dockerfile (the "Deploy to Azure" workflow), so
+production pulls from the mirror
 too, and CI tests the base production ships. The pin trades
 automatic updates for reproducible builds: a Debian or Python patch reaches
 the image only through a pull request that bumps the digest, like the
@@ -1681,10 +1681,9 @@ lives to 30 days. DEPLOYING.md's "Scheduled maintenance" section covers the
 setup, failure emails, GitHub's 60-day pause, and what a visitor sees
 during a reset.
 
-Every workflow, these two, "Cloudflare ranges" (§5.21) and "Mirror base
-images" (§5.12), runs on a pinned `ubuntu-24.04` image, and the three that
-use actions pin `actions/checkout` and `actions/setup-python` to the same
-commits. A new runner image or action version reaches CI only through a
+Every workflow, these two, "Mirror base images" (§5.12) and "Deploy to
+Azure", runs on a pinned `ubuntu-24.04` image, and every one that uses
+`actions/checkout` or `actions/setup-python` pins it to the same commit. A new runner image or action version reaches CI only through a
 pull request that changes them. The base images are pinned the same way
 (§5.12).
 
@@ -2029,84 +2028,43 @@ posting once there is room, `0`, and the uncapped scripts.
 Every request's client address and scheme are decided in one place:
 `ClientAddressMiddleware`, which wraps the whole app as `app.main.served`.
 `python -m app.serve` runs `served` with uvicorn's own proxy handling off,
-because that handling rewrites the peer before the app sees it, and the
-rule below needs the peer as it connected.
+so the trusted list is applied there and nowhere else.
 
-**The chain on Render**, now the backup being retired, as the live service
-showed it on 2026-10-03, using a temporary diagnostic since removed. On Azure
-Container Apps, the live deployment, the chain is shorter: visitor → Envoy →
-Keel, with no Cloudflare, so step 2 never applies there (DEPLOYING.md,
-"Client addresses on Azure"). The Render chain:
+**The chain on Azure Container Apps**, as the deployed app showed it on
+2026-11-27, matching Microsoft's ingress documentation:
 
 ```
-visitor ──▶ Cloudflare ──▶ Render load balancer ──▶ Render proxy, 127.0.0.1 ──▶ Keel
-            sets CF-Connecting-IP                     (inside the container)
-            appends visitor to XFF
-                           appends the edge to XFF
-                                                    appends a 10.x hop to XFF
+visitor ──▶ Envoy, from 100.100.0.0/17 ──▶ Keel
+            appends the visitor to XFF
+            overwrites X-Forwarded-Proto
 ```
 
-So `X-Forwarded-For` arrives as `[whatever the client sent..., visitor,
-Cloudflare edge, 10.x]`. The peer of every public request is `127.0.0.1`.
-Render's health checks connect from a `10.x` address and send only
-`X-Forwarded-Proto`. A client-set `CF-Connecting-IP` gets a 403 from
-Cloudflare. `True-Client-IP` and `X-Real-IP` are rewritten or passed through
-by layers Keel cannot see, so neither is read.
+So `X-Forwarded-For` arrives as `[whatever the client sent..., visitor]`,
+and the peer of every request is an Envoy instance (seen: `100.100.0.86`
+and `100.100.0.129`, taking turns). `True-Client-IP`, `X-Real-IP` and
+`CF-Connecting-IP` reach Keel as the client sent them, so none is read.
 
-**Two steps.**
-
-1. uvicorn's own `ProxyHeadersMiddleware`, unchanged. For a peer
-   `FORWARDED_ALLOW_IPS` trusts, `X-Forwarded-Proto` becomes the scheme, and
-   `X-Forwarded-For` is read from the right, skipping trusted hops. The
-   first untrusted hop becomes the client. With
-   `FORWARDED_ALLOW_IPS=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`
-   that skips the `10.x` hop and lands on the Cloudflare edge, which every
-   visitor behind that edge shares. That was the live behaviour before this
-   section existed.
-2. If the hop step 1 chose is in Cloudflare's published ranges
-   (`CLOUDFLARE_NETWORKS`), and the peer was loopback, and there is exactly
-   one `CF-Connecting-IP` holding exactly one address, that address is the
-   client. Otherwise step 1's answer stands.
-
-Step 2 reads the address step 1 already chose, so the two can never
-disagree about where the walk along `X-Forwarded-For` ended.
+**One step:** uvicorn's own `ProxyHeadersMiddleware`, unchanged. For a peer
+`FORWARDED_ALLOW_IPS` trusts, `X-Forwarded-Proto` becomes the scheme, and
+`X-Forwarded-For` is read from the right, skipping trusted hops. The first
+untrusted hop becomes the client. With `FORWARDED_ALLOW_IPS=100.100.0.0/17`
+that is the visitor Envoy saw (DEPLOYING.md, "Client addresses on Azure").
 
 **Why a visitor cannot pick their own address:**
 
 | Attempt | What happens |
 |---|---|
-| Forge `X-Forwarded-For` | The forged entries sit left of the hops the proxies appended, and step 1 stops at the first untrusted hop. |
-| Forge `CF-Connecting-IP` through Cloudflare | Cloudflare answers 403, and it sets the header itself on every request it forwards. |
-| A Worker on another Cloudflare account | Cloudflare sets `CF-Connecting-IP` to its fixed Worker address, `2a06:98c0:3600::103`, so all such Workers share one allowance. |
-| Reach Render's load balancer around Cloudflare | The hop it records is the caller's own address, not a Cloudflare one, so step 2 does not apply and the caller is the client. Render's public addresses (`216.24.57.0/24`) are announced only through Cloudflare's network (AS13335), so no such route is known, but nothing relies on that. |
-| Another service on Render's private network, or a health check | The peer is `10.x`, not loopback: step 2 does not apply. |
-| Forge `True-Client-IP` or `X-Real-IP` | Never read. |
+| Forge `X-Forwarded-For` | The forged entries sit left of the hop Envoy appended, and the walk stops at the first untrusted hop. |
+| Forge `True-Client-IP`, `X-Real-IP` or `CF-Connecting-IP` | Never read. |
+| Connect from outside `100.100.0.0/17` | Nothing the peer sends is believed: the peer is the client. If Envoy itself ever moved outside the block, every visitor would share its address again, which fails safe. |
 
-**What is left:** someone who reaches Render's load balancer from inside
-Cloudflare's address space, without going through Cloudflare's proxy, and
-knows an address of it that Render does not publish. A Worker's raw TCP
-socket is one way. Their forged `CF-Connecting-IP` would be believed. That
-buys a fresh write allowance and nothing more: the caps (§5.20) still bound
-the database.
-
-**Keeping `CLOUDFLARE_NETWORKS` current.** It is a copy of
-<https://www.cloudflare.com/ips-v4> and `/ips-v6`, with the fetch date in the
-code. `scripts/check_cloudflare_ranges.py` compares it with the live lists,
-and `.github/workflows/cloudflare-ranges.yml` runs that weekly and on demand.
-GitHub emails a failed scheduled run to whoever last changed its schedule.
-A stale copy fails safe: an edge in a new range is not recognised, so its
-visitors share the edge's address, as before. It never lets a client choose
-an address.
-
-`tests/test_proxy_headers.py` replays the Render chain. It checks the
-visitor Cloudflare names, forged `X-Forwarded-For`, `True-Client-IP` and
-`X-Real-IP` changing nothing, a bypass of Cloudflare with a forged
-`CF-Connecting-IP`, peers that aren't loopback (a health check, the private
-network), an untrusted loopback, malformed or duplicated `CF-Connecting-IP`,
-IPv6, and the rate limit: separate allowances for two visitors, one
-allowance however the headers are forged, and none gained by rotating a
-forged `CF-Connecting-IP` around Cloudflare. Each of step 2's three
-conditions was removed in turn, and a test failed every time.
+`tests/test_proxy_headers.py` replays the Azure chain: the client is the
+hop Envoy appends, from either Envoy address; the scheme is Envoy's;
+forged `X-Forwarded-For`, `CF-Connecting-IP` (including from a visitor at
+a CDN edge's address), `True-Client-IP` and `X-Real-IP` change nothing;
+without the setting every visitor is Envoy; a peer outside the block is
+believed in nothing; and the rate limit gives two visitors separate
+allowances, and one allowance however the headers are forged.
 
 ### 5.22 `app/head.py` — HEAD on every route that answers GET
 
@@ -2241,8 +2199,8 @@ per-request id, echoed as `X-Request-ID` (§5.15).
 TLS to a managed Postgres, `PORT`, and a refusal to start a hosted
 environment on the development database (§5.1); `python -m app.serve`,
 which migrates then serves, in an image that runs as an unprivileged user
-(§5.12); forwarded headers believed only from `FORWARDED_ALLOW_IPS`, and
-`CF-Connecting-IP` only from Cloudflare via Render's proxy (§5.21); a request body limit and security headers with a CSP that allows no inline script
+(§5.12); forwarded headers believed only from `FORWARDED_ALLOW_IPS` (§5.21);
+a request body limit and security headers with a CSP that allows no inline script
 (§5.18); `pip-audit` in CI (§5.13); and an operator's guide, DEPLOYING.md.
 
 **Public writes, bounded** — a per-client write rate limit with `429` and
@@ -2283,7 +2241,7 @@ behaviour it covers broken.
 
 Note that the Postgres-backed tests **skip themselves** unless
 `TEST_DATABASE_URL` is set, so a local run without a database reports
-"322 passed, 161 skipped" and is not a passing build. See DEVELOPMENT.md
+"321 passed, 161 skipped" and is not a passing build. See DEVELOPMENT.md
 ("Running tests") for the command that runs the full suite.
 
 **CI** — ruff and Postgres-backed tests, plus a `docker-smoke` job that
@@ -2321,13 +2279,11 @@ being proposed, while the pinned images keep pulling. Key pruning (§4) has
 no scheduler. The demo doesn't need one, since the reset empties the keys, but a ledger that
 isn't reset would.
 
-**4. The forwarded client address, residual risk.** Settled on Render
-(§5.21): the client is the visitor Cloudflare names. One gap is left, on
-Render only, until it is switched off; Azure has no Cloudflare step.
-Someone who connects to Render's load balancer from inside Cloudflare's
-address space without going through Cloudflare's proxy, and who knows an
-unpublished address of it, can choose their own address. That costs only the
-rate limit.
+**4. The forwarded client address, residual risk.** None known (§5.21):
+the client is the hop Envoy appends, and no header a client can set is
+read. It depends on Envoy staying inside `100.100.0.0/17`; if it moved,
+every visitor would share one write allowance until the setting is
+widened, which costs fairness, not safety.
 
 **5. One instance only.** Migrating on start (§5.12) and the in-memory
 rate limit (§5.19) both assume a single instance. Scaling out needs

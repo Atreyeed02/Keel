@@ -161,17 +161,16 @@ class Settings(BaseSettings):
     # a comma-separated list of addresses and networks, or "*". The default
     # trusts only a proxy on the same machine. X-Forwarded-For is read from
     # the right, skipping these, and the first address that is not one of them
-    # is the client: the one the nearest untrusted hop connected from. If
-    # that is a Cloudflare edge and the peer was loopback, Cloudflare's
-    # CF-Connecting-IP is the client instead (app/client_address.py). The
-    # client found is the one the log shows and the write rate limit counts.
+    # is the client: the one the nearest untrusted hop connected from
+    # (app/client_address.py). The client found is the one the log shows and
+    # the write rate limit counts.
     #
-    # On Render, set "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16":
-    # Render's proxy connects from 127.0.0.1 and its load balancer appends a
-    # 10.x hop after Cloudflare's. Not "*": with "*" the header's leftmost
-    # address is taken, and a client writes that itself. Any client could
-    # then claim a fresh address, and a fresh write allowance, with every
-    # request. A hosted environment refuses to start on "*", or on nothing.
+    # On Azure Container Apps, set "100.100.0.0/17": the platform's Envoy
+    # proxy connects from there (docs/DEPLOYING.md). Not "*": with "*" the
+    # header's leftmost address is taken, and a client writes that itself.
+    # Any client could then claim a fresh address, and a fresh write
+    # allowance, with every request. A hosted environment refuses to start
+    # on "*", or on nothing.
     forwarded_allow_ips: str = "127.0.0.1"
 
     # Largest request body accepted, in bytes (app/security.py). A posting with

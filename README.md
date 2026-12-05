@@ -74,7 +74,7 @@ pytest -v
 ruff check .
 ```
 
-483 tests. Without `TEST_DATABASE_URL`, the 161 that need PostgreSQL are
+482 tests. Without `TEST_DATABASE_URL`, the 161 that need PostgreSQL are
 skipped, not failed. What each test file covers:
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#running-tests).
 
@@ -108,7 +108,7 @@ skipped, not failed. What each test file covers:
 | [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) | the design in brief: the guarantees, event sourcing, double-entry, idempotency, rebuilds, the layers and tables, the limitations |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | the full walkthrough: every design decision, file by file |
 | [docs/API.md](docs/API.md) | the JSON API and the HTML routes |
-| [docs/DEPLOYING.md](docs/DEPLOYING.md) | deploying: environment variables, proxies and Cloudflare, scheduled jobs and the nightly reset, the pre-deploy checklist, logs |
+| [docs/DEPLOYING.md](docs/DEPLOYING.md) | deploying: environment variables, the proxy in front, scheduled jobs and the nightly reset, the pre-deploy checklist, logs |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | running locally, the tests, the project layout, and the rules for changes in full |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | how a change lands, in one screen |
 | [CHANGELOG.md](CHANGELOG.md) | releases |

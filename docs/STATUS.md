@@ -1,6 +1,6 @@
 # Keel — Build Status & Handoff
 
-**As of 2026-11-28.** A snapshot of what is actually built, what is
+**As of 2026-12-05.** A snapshot of what is actually built, what is
 verified, and where the next piece of work starts. For the *why* behind
 the design — the accounting concepts, the event-sourcing rationale, a
 file-by-file walkthrough — read `ARCHITECTURE.md` first; this document
@@ -10,7 +10,7 @@ does not repeat it.
 
 ## 1. Verified state, right now
 
-Fifty-three PRs are merged into `main`, with regular merge commits, and
+Fifty-five PRs are merged into `main`, with regular merge commits, and
 their branches deleted:
 
 | PR | Branch | Merge commit on `main` |
@@ -68,6 +68,8 @@ their branches deleted:
 | [#59](https://github.com/Atreyeed02/Keel/pull/59) | `dependabot/pip/runtime-…` (Dependabot: the `runtime` group, 3 updates) | `b363933` |
 | [#61](https://github.com/Atreyeed02/Keel/pull/61) | `chore/deploy-azure` | `a341e6a` |
 | [#65](https://github.com/Atreyeed02/Keel/pull/65) | `docs/azure-proxy-chain` | `d27bd83` |
+| [#66](https://github.com/Atreyeed02/Keel/pull/66) | `chore/azure-live-address` | `a8d796e` |
+| [#70](https://github.com/Atreyeed02/Keel/pull/70) | `fix/pin-opentelemetry-api` | `0bd500d` |
 
 Dependabot's first `runtime` pull request, #24, was closed unmerged: it
 needed #26 first, and Dependabot replaced it with #27. #28, sqlalchemy
@@ -88,13 +90,12 @@ bypass for anyone: every change arrives by pull request, CI's
 cannot be force-pushed or deleted. The ruleset requires no approving
 review; the owner approves each merge.
 
-**Live.** The public demo's address is Azure Container Apps' (from
-`chore/azure-live-address`, below): the Container App `keel` in Central
-India, one replica always on, deployed from `main` by "Deploy to Azure",
-with `ENVIRONMENT=demo`, `DATABASE_SSL=require` and
-`FORWARDED_ALLOW_IPS=100.100.0.0/17`, against the same Neon database.
-**Render is the backup** until it is switched off, and still deploys from
-`main`. Before that it was the live site: Keel ran on Render (free tier,
+**Live.** The public demo's address is Azure Container Apps' (#66,
+below): the Container App `keel` in Central India, one replica always on,
+deployed from `main` by "Deploy to Azure", with `ENVIRONMENT=demo`,
+`DATABASE_SSL=require` and `FORWARDED_ALLOW_IPS=100.100.0.0/17`, against
+the same Neon database. It is the only deployment: **Render is suspended**
+(`cleanup/remove-render-cloudflare`, below). Before Azure, Keel ran on Render (free tier,
 Singapore) from `main`, with
 Auto-Deploy on every commit, against Neon Postgres (Singapore, direct
 connection, `sslmode=require`), with `ENVIRONMENT=demo` and
@@ -121,7 +122,7 @@ and 10 transactions, and the live site showed both currencies balanced.
 So on Neon the app's database role can disable the append-only trigger,
 which the reset needs.
 
-**`fix/pin-opentelemetry-api`** (this branch) pins opentelemetry-api below
+**#70, `fix/pin-opentelemetry-api`**, merged 2026-12-04 as `0bd500d`, pins opentelemetry-api below
 1.46. opentelemetry-api 1.46.0 was uploaded to PyPI on 2026-12-04 at 17:20
 UTC. fastapi 0.163.1 requires `opentelemetry-api>=1.44.0` with no upper
 bound, and nothing here pinned it, so a fresh install took 1.46.0. Its
@@ -135,18 +136,23 @@ given` and answered 500.
   checks the same way: `lint-and-test` with 216 failed, 262 passed, 4
   errors, and `docker-smoke` with "/health never returned 200 within 180s".
   With `opentelemetry-api==1.45.3` installed by hand, `main` passed 511.
-- **Not affected:** the live app. It runs the image built for #65 on
-  2026-11-28 (revision `keel--0000004`), and its `/health` answered
-  `{"status":"ok","db":"up"}` at 20:43 UTC on 2026-12-04.
+- **Not affected:** the live app. Until #70's deploy (below) it ran the
+  image built for #65 on 2026-11-28 (revision `keel--0000004`), and its
+  `/health` answered `{"status":"ok","db":"up"}` at 20:43 UTC on
+  2026-12-04.
 - **The pin:** `opentelemetry-api==1.45.3` in `requirements.txt`, so the
   image check in `docker-smoke` confirms the version too. It gets Dependabot
   pull requests of its own, like sqlalchemy and uvicorn. fastapi 0.165.0
   (#68) makes the same call, so the pin stays until a fastapi release works
   with 1.46.
-- **Checked on this branch:** a fresh install of `requirements-dev.txt`
+- **Checked on the branch:** a fresh install of `requirements-dev.txt`
   installs opentelemetry-api 1.45.3; `pip check` and
   `pip-audit --strict` are clean; ruff is clean; `pytest` against
   compose's Postgres image gives 511 passed.
+- **The deploy after the merge:** "Deploy to Azure" run `47436998762`
+  succeeded. `/health` answered `{"status":"ok","db":"up"}` with HTTP 200,
+  `/` and `/post-transaction` answered 200, and one revision is active,
+  `keel--0000005`, with 100% of traffic.
 
 **#61, `chore/deploy-azure`**, merged 2026-11-27 as `a341e6a`, adds automatic deployment to Azure Container
 Apps, where a second copy of Keel is being prepared to take over from
@@ -252,8 +258,9 @@ same. 511 tests (350 without a database).
   after the merge, and the 12-request GET and `HEAD` check of the live site
   passed.
 
-**`chore/azure-live-address`** (this branch) starts the switch-over: Azure
-becomes the official address, and Render the backup.
+**#66, `chore/azure-live-address`**, merged 2026-11-28 as `a8d796e`, starts
+the switch-over: Azure becomes the official address, and Render the
+backup.
 
 - **Always on**, by hand on 2026-11-28 at 15:44 UTC:
   `az containerapp update -n keel -g rg-keel --min-replicas 1` made revision
@@ -280,6 +287,47 @@ becomes the official address, and Render the backup.
   keeps the Render address it shipped with. Comments that describe Render's
   own setup (`.env.example`, `app/config.py`, the `Dockerfile`, the mirror
   workflow) are accurate while it runs, and go when it does.
+- **The merge** (16:14:25 UTC), with `lint-and-test` and `docker-smoke`
+  green on the head (`179e9c7`) and CI green on `a8d796e`. "Deploy to Azure"
+  didn't start: the pull request changed only docs and a workflow comment.
+  Render's `keel.css` `Last-Modified` stayed at 15:26:09 UTC (#65's
+  deploy). Read back from Azure, the app was unchanged: revision
+  `keel--0000004`, the same image and env vars, min and max replicas 1.
+  `/health` answered `{"status":"ok","db":"up"}`, `GET /` served the
+  overview with its CSP, and the README on `main` links the Azure address.
+
+**`cleanup/remove-render-cloudflare`** (this branch) finishes the
+switch-over: with Render off, what only Render needed goes.
+
+- **Render suspended**, by the owner in Render's dashboard; when isn't
+  recorded. On 2026-12-04 at 20:43 UTC, `keel-htwz.onrender.com` answered
+  `503` with "This service has been suspended by its owner", and Azure's
+  `/health` answered `{"status":"ok","db":"up"}`. Azure is the only
+  deployment, so a migration no longer has two copies starting it at once,
+  and DEPLOYING's open item about holding migrations goes.
+- **Removed:** `app/client_address.py`'s Cloudflare step (#8:
+  `CF-Connecting-IP` believed from a Cloudflare edge reached through a
+  loopback peer) and its copy of Cloudflare's ranges,
+  `CLOUDFLARE_NETWORKS`; the "Cloudflare ranges" workflow and
+  `scripts/check_cloudflare_ranges.py`, which compared that copy with the
+  published lists; 29 tests in `tests/test_proxy_headers.py` that replayed
+  the Render chain or tested the step and the range check; DEPLOYING's
+  Render section, with its forged-header check rewritten into the Azure one;
+  and Render's lines in `.env.example`, `app/config.py`, the `Dockerfile`
+  and the mirror and deploy workflows' comments. `ClientAddressMiddleware`
+  stays, now uvicorn's `ProxyHeadersMiddleware` alone, so `app.main.served`
+  and `python -m app.serve` are unchanged. ARCHITECTURE §5.21 describes the
+  Azure chain only; its residual risk 4, which was on Render alone, is
+  closed. CHANGELOG's 1.0.0 entry keeps the Render address it shipped with.
+- **No change on Azure:** the step needed a loopback peer, and Envoy never
+  is one. The Azure-chain tests still pass, forged `CF-Connecting-IP`
+  included; one was renamed.
+- **Scheduled runs, 2026-11-28 to 2026-12-04**, all on `main`, all passed.
+  "Demo maintenance": seven runs, started 11-28 03:32, 11-29 02:38, 11-30
+  02:57, 12-01 10:12, 12-02 17:01, 12-03 21:11 and 12-04 10:49 UTC, each
+  with "Check the database host" and "Reset the demo data" successful.
+  "Mirror base images": 11-29 10:45 UTC. "Cloudflare ranges": 11-30 13:56
+  UTC, its last scheduled run.
 
 **#60, #58 and #59**, Dependabot, merged 2026-11-27 in that order, each
 on `d9f7f72` with both checks green (483 passed, `pip-audit` clean), and CI
@@ -514,9 +562,10 @@ ranges"). The merge changed `dependabot.yml`, so Dependabot ran at once:
 all four jobs passed, and the pip job read both files, checking pytest,
 pytest-asyncio, httpx and ruff from `requirements-dev.txt` as well as the
 runtime pins, sqlalchemy and uvicorn each on their own. It opened #41 and
-#42 (above). The first scheduled "Demo maintenance" run since the split is
-due the night of 2026-10-23 (21:43 UTC; GitHub has started these runs 1.5 to
-5 hours late), and is not checked yet. All 19 scheduled runs before it, for
+#42 (above). The first scheduled "Demo maintenance" run since the split,
+for the night of 2026-10-23 (21:43 UTC), started at 00:02 UTC on 10-24
+(run 40042966487, on `6a2e18e`) and passed: "Check the database host" and
+"Reset the demo data" both succeeded. All 19 scheduled runs before it, for
 2026-10-04 to 2026-10-22, passed.
 
 **#39, `docs/readme-showcase`**, merged 2026-10-22, gives the README a new
@@ -1192,14 +1241,13 @@ mount itself sets `create_host_path: false`, so a checkout without `./app`
 refuses to start instead of mounting an empty directory over the image.
 Since #5, `lint-and-test` also runs `pip-audit --strict`, and `docker-smoke`
 fails if the container runs as root; since `chore/split-requirements`, also
-if the image is missing a runtime pin or contains a dev tool. A third,
-scheduled workflow, "Cloudflare ranges", compares `app/client_address.py`'s
-copy of Cloudflare's address ranges with the published lists every Monday. A
-fourth, "Demo maintenance", resets the public demo every night (below), and
-a fifth, "Mirror base images", copies the base images to ghcr.io every
-Sunday (#30; Mondays until #38). A sixth, "Deploy to Azure"
-(#61), deploys the image to Azure Container Apps when a
-merge changes it. Since #13, the workflow files pin their
+if the image is missing a runtime pin or contains a dev tool. A third
+workflow, "Demo maintenance", resets the public demo every night (below),
+a fourth, "Mirror base images", copies the base images to ghcr.io every
+Sunday (#30; Mondays until #38), and a fifth, "Deploy to Azure" (#61),
+deploys the image to Azure Container Apps when a merge changes it. A
+weekly "Cloudflare ranges" check ran from #8 until Render was switched
+off (§1). Since #13, the workflow files pin their
 actions by commit and run every job on `ubuntu-24.04`. The images both jobs
 pull, Python for the app and Postgres, are pinned by digest and come from
 the repository's mirror on ghcr.io: Docker Hub's anonymous pull limit
@@ -1208,7 +1256,7 @@ stopped Dependabot and a run of `main`'s CI, and #31 moved them to the
 mirror. Both jobs are required checks: the "Protect main" ruleset (§1)
 merges nothing into `main` until they pass.
 
-### Deploy readiness — merged (#5), live on Render
+### Deploy readiness — merged (#5), live on Azure Container Apps
 
 What a public demo on a container host needs, with `docs/DEPLOYING.md`
 as the operator's guide:
@@ -1221,18 +1269,15 @@ as the operator's guide:
 - **A start command for hosts.** `python -m app.serve` migrates, then
   serves, in a container running as an unprivileged user. Migrating on
   start is one reason Keel must run as a single instance.
-- **Behind a proxy.** On Render a request goes visitor → Cloudflare →
-  Render's load balancer → Render's proxy on `127.0.0.1` → Keel, observed
-  on the live service. `X-Forwarded-For` is believed only from
-  `FORWARDED_ALLOW_IPS` (on Render
-  `127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`, **not `*`**), read
-  from the right to the Cloudflare edge. Before #8, that edge was the
-  client, shared by every visitor behind it. Since #8, Cloudflare's
-  `CF-Connecting-IP` is the client, believed only when the peer was
-  loopback and that edge is in Cloudflare's published ranges. Verified on
-  the live service with forged headers (§1).
-  `app/client_address.py` has the rule, and `ARCHITECTURE.md` §5.21 says why
-  no header can be forged and what risk is left.
+- **Behind a proxy.** On Azure Container Apps a request goes visitor →
+  Envoy, from `100.100.0.0/17` → Keel, observed on the deployed app.
+  `X-Forwarded-For` is believed only from `FORWARDED_ALLOW_IPS` (on Azure
+  `100.100.0.0/17`, **not `*`**), read from the right to the hop Envoy
+  appended: the visitor. No other header is read. Verified on the live app
+  with forged headers (§1). `app/client_address.py` has the rule, and
+  `ARCHITECTURE.md` §5.21 says why no header can be forged. (On Render,
+  until it was switched off, Cloudflare's `CF-Connecting-IP` was the
+  client, from #8.)
 - **HTTP hardening.** A 64 KiB body limit (413) and security headers,
   including a CSP that allows scripts and styles only from Keel's own
   files: no page has an inline script, so there is no nonce.
@@ -1283,7 +1328,7 @@ the one remaining limit: entry ids are not reproduced.
 Ordered so that earlier items unblock or de-risk later ones.
 
 **1. Finish the live deployment**
-Keel is live on Render + Neon (§1). What is left:
+Keel is live on Azure Container Apps + Neon (§1). What is left:
 
 - keep the repository active, or GitHub pauses the nightly reset and the
   base-image mirror after 60 days without activity (DEPLOYING.md,
@@ -1291,11 +1336,6 @@ Keel is live on Render + Neon (§1). What is left:
   is set up and verified on the live database (§1);
 - try `sslmode=verify-full` with Neon, which needs a CA bundle both drivers
   can find in `python:3.12-slim`;
-- optionally, a `render.yaml` blueprint matching the live settings;
-- the move to Azure Container Apps (DEPLOYING.md, "Azure Container Apps"):
-  switching Render off, removing Keel's Cloudflare step, the "Cloudflare
-  ranges" workflow and DEPLOYING's Render sections with it. Until then, no
-  migration merges while both copies run against Neon;
 - stay on one instance, which both migrate-on-start and the in-memory rate
   limit assume.
 
