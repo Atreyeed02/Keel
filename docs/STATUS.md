@@ -10,7 +10,7 @@ does not repeat it.
 
 ## 1. Verified state, right now
 
-Fifty-four PRs are merged into `main`, with regular merge commits, and
+Fifty-five PRs are merged into `main`, with regular merge commits, and
 their branches deleted:
 
 | PR | Branch | Merge commit on `main` |
@@ -69,6 +69,7 @@ their branches deleted:
 | [#61](https://github.com/Atreyeed02/Keel/pull/61) | `chore/deploy-azure` | `a341e6a` |
 | [#65](https://github.com/Atreyeed02/Keel/pull/65) | `docs/azure-proxy-chain` | `d27bd83` |
 | [#66](https://github.com/Atreyeed02/Keel/pull/66) | `chore/azure-live-address` | `a8d796e` |
+| [#70](https://github.com/Atreyeed02/Keel/pull/70) | `fix/pin-opentelemetry-api` | `0bd500d` |
 
 Dependabot's first `runtime` pull request, #24, was closed unmerged: it
 needed #26 first, and Dependabot replaced it with #27. #28, sqlalchemy
@@ -121,7 +122,7 @@ and 10 transactions, and the live site showed both currencies balanced.
 So on Neon the app's database role can disable the append-only trigger,
 which the reset needs.
 
-**`fix/pin-opentelemetry-api`** (this branch) pins opentelemetry-api below
+**#70, `fix/pin-opentelemetry-api`**, merged 2026-12-04 as `0bd500d`, pins opentelemetry-api below
 1.46. opentelemetry-api 1.46.0 was uploaded to PyPI on 2026-12-04 at 17:20
 UTC. fastapi 0.163.1 requires `opentelemetry-api>=1.44.0` with no upper
 bound, and nothing here pinned it, so a fresh install took 1.46.0. Its
@@ -135,18 +136,23 @@ given` and answered 500.
   checks the same way: `lint-and-test` with 216 failed, 262 passed, 4
   errors, and `docker-smoke` with "/health never returned 200 within 180s".
   With `opentelemetry-api==1.45.3` installed by hand, `main` passed 511.
-- **Not affected:** the live app. It runs the image built for #65 on
-  2026-11-28 (revision `keel--0000004`), and its `/health` answered
-  `{"status":"ok","db":"up"}` at 20:43 UTC on 2026-12-04.
+- **Not affected:** the live app. Until #70's deploy (below) it ran the
+  image built for #65 on 2026-11-28 (revision `keel--0000004`), and its
+  `/health` answered `{"status":"ok","db":"up"}` at 20:43 UTC on
+  2026-12-04.
 - **The pin:** `opentelemetry-api==1.45.3` in `requirements.txt`, so the
   image check in `docker-smoke` confirms the version too. It gets Dependabot
   pull requests of its own, like sqlalchemy and uvicorn. fastapi 0.165.0
   (#68) makes the same call, so the pin stays until a fastapi release works
   with 1.46.
-- **Checked on this branch:** a fresh install of `requirements-dev.txt`
+- **Checked on the branch:** a fresh install of `requirements-dev.txt`
   installs opentelemetry-api 1.45.3; `pip check` and
   `pip-audit --strict` are clean; ruff is clean; `pytest` against
   compose's Postgres image gives 511 passed.
+- **The deploy after the merge:** "Deploy to Azure" run `47436998762`
+  succeeded. `/health` answered `{"status":"ok","db":"up"}` with HTTP 200,
+  `/` and `/post-transaction` answered 200, and one revision is active,
+  `keel--0000005`, with 100% of traffic.
 
 **#61, `chore/deploy-azure`**, merged 2026-11-27 as `a341e6a`, adds automatic deployment to Azure Container
 Apps, where a second copy of Keel is being prepared to take over from
