@@ -22,8 +22,10 @@ unprivileged user and never with `--reload`.
 
 > **Keel must run as a single instance.** Two things depend on it:
 >
-> - **Migrations run on startup.** Two instances starting at once would both
->   run `alembic upgrade head`, and Alembic takes no lock to stop them.
+> - **Migrations run on startup.** Do not run database migrations while two
+>   copies of Keel are running (for example, a second instance started during
+>   a deploy). Migrations run on startup, and Alembic takes no lock, so two
+>   copies starting together can both run `alembic upgrade head`.
 > - **The write rate limit is in memory.** Each instance keeps its own
 >   counts, so every instance allows the full rate, and a restart forgets
 >   them.
