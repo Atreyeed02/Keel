@@ -70,6 +70,8 @@ their branches deleted:
 | [#65](https://github.com/Atreyeed02/Keel/pull/65) | `docs/azure-proxy-chain` | `d27bd83` |
 | [#66](https://github.com/Atreyeed02/Keel/pull/66) | `chore/azure-live-address` | `a8d796e` |
 | [#70](https://github.com/Atreyeed02/Keel/pull/70) | `fix/pin-opentelemetry-api` | `0bd500d` |
+| [#69](https://github.com/Atreyeed02/Keel/pull/69) | `cleanup/remove-render-cloudflare` | `577febf` |
+| [#71](https://github.com/Atreyeed02/Keel/pull/71) | `dependabot/pip/dev-tools-…` (Dependabot: httpx, ruff) | `41bfa62` |
 
 Dependabot's first `runtime` pull request, #24, was closed unmerged: it
 needed #26 first, and Dependabot replaced it with #27. #28, sqlalchemy
@@ -121,6 +123,10 @@ taken. The dry run counted an empty ledger, `--yes` restored 8 accounts
 and 10 transactions, and the live site showed both currencies balanced.
 So on Neon the app's database role can disable the append-only trigger,
 which the reset needs.
+
+**#71, the `dev-tools` group**, Dependabot, merged 2026-12-06 as `41bfa62`:
+httpx 0.28.1 → 0.29.0, ruff 0.17.5 → 0.17.6. It changes `requirements-dev.txt`
+only, so no deploy was expected.
 
 **#70, `fix/pin-opentelemetry-api`**, merged 2026-12-04 as `0bd500d`, pins opentelemetry-api below
 1.46. opentelemetry-api 1.46.0 was uploaded to PyPI on 2026-12-04 at 17:20
@@ -296,7 +302,7 @@ backup.
   `/health` answered `{"status":"ok","db":"up"}`, `GET /` served the
   overview with its CSP, and the README on `main` links the Azure address.
 
-**`cleanup/remove-render-cloudflare`** (this branch) finishes the
+**`cleanup/remove-render-cloudflare`** finishes the
 switch-over: with Render off, what only Render needed goes.
 
 - **Render suspended**, by the owner in Render's dashboard; when isn't
@@ -328,6 +334,9 @@ switch-over: with Render off, what only Render needed goes.
   with "Check the database host" and "Reset the demo data" successful.
   "Mirror base images": 11-29 10:45 UTC. "Cloudflare ranges": 11-30 13:56
   UTC, its last scheduled run.
+- **The merge**, as #69, on 2026-12-05 as `577febf`. "Deploy to Azure" run
+  `47501268194` succeeded, and revision `keel--0000006` is healthy with
+  100% of traffic.
 
 **#60, #58 and #59**, Dependabot, merged 2026-11-27 in that order, each
 on `d9f7f72` with both checks green (483 passed, `pip-audit` clean), and CI
