@@ -1,7 +1,7 @@
 # What the image runs, and nothing else. The test and lint tools are in
 # requirements-dev.txt, which the Dockerfile never installs.
 
-fastapi==0.168.0
+fastapi==0.168.1
 # Transitive via fastapi, which allows any version from 1.44.0 up. 1.46.0
 # (2026-12-04) changed _logs.get_logger, and fastapi's telemetry then failed
 # every request with a 500. 1.46.1 works: tested with fastapi 0.168.0 on
@@ -23,4 +23,4 @@ python-multipart==0.0.34
 # Transitive via uvicorn[standard], so it is in the image either way; pinned
 # here so the image gets the version CI tests and pip-audit checks. The tests
 # also read the workflows with it.
-pyyaml==6.0.4
+pyyaml==6.0.5
