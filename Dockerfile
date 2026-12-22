@@ -7,7 +7,7 @@
 # weekly when the mirror's tag moves (.github/dependabot.yml);
 # docker-compose.yml pins postgres the same way. The "Deploy to Azure"
 # workflow builds this file, so it pulls from here too.
-FROM ghcr.io/atreyeed02/keel-base/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM ghcr.io/atreyeed02/keel-base/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 # No .pyc files (the code is read-only to the app's user), and unbuffered
 # output, so JSON log lines reach the host's log collector as they happen.
