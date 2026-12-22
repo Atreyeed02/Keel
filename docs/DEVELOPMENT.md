@@ -105,8 +105,8 @@ the repository's mirror on ghcr.io, which the "Mirror base images" workflow
 images every Sunday, a day before Dependabot looks for new digests.
 On `main`, the "Deploy to Azure" workflow
 (`.github/workflows/deploy-azure.yml`) builds the image and deploys it to
-Azure Container Apps whenever what it's built from changes
-([DEPLOYING.md](DEPLOYING.md#azure-container-apps)).
+Azure Container Apps whenever what it's built from changes, once CI has
+passed on that commit ([DEPLOYING.md](DEPLOYING.md#azure-container-apps)).
 
 ## Project layout
 
@@ -207,7 +207,7 @@ merges itself. Remember that merging one deploys, like any merge.
 | pip `runtime` group (`requirements.txt`, including pyyaml, which uvicorn[standard] installs anyway), or a runtime major version | CI green, including `pip-audit`; the changelogs, especially for a major; every page compared with `main`, since jinja2, starlette or fastapi can change what a page renders | `/health` and the pages on the live site |
 | uvicorn, on its own | as for the `runtime` group, and its changelog for anything about proxy headers, `forwarded_allow_ips`, `ProxyHeadersMiddleware` or access logging, which `app/client_address.py` depends on | as for the `runtime` group, and the forged-header check on Azure ("Check it after a change", in [DEPLOYING.md's "Client addresses on Azure"](DEPLOYING.md#client-addresses-on-azure-forwarded_allow_ips)) |
 | sqlalchemy, on its own | as for the `runtime` group, and its changelog for anything affecting the async engine, the queries or Alembic | `/health` and the pages on the live site |
-| opentelemetry-api, on its own (it comes in through fastapi; pinned below 1.46 because 1.46.0 broke fastapi's telemetry) | as for the `runtime` group. A version fastapi's telemetry can't use makes every request a 500, so CI's tests and `docker-smoke` fail; don't merge it until a fastapi release supports it | `/health` and the pages on the live site |
+| opentelemetry-api, on its own (it comes in through fastapi, and is pinned because 1.46.0 broke fastapi's telemetry; 1.46.1, tested with fastapi 0.168.0, works) | as for the `runtime` group. A version fastapi's telemetry can't use makes every request a 500, so CI's tests and `docker-smoke` fail; if one does, wait for a fastapi release that supports it. If fastapi has changed on `main` since the pull request's CI ran, test it with `main`'s fastapi first | `/health` and the pages on the live site |
 | pip `dev-tools` group (`requirements-dev.txt`; none of it is in the image) | CI green. If a new ruff flags existing code, fix it in a pull request of its own first | nothing more |
 
 **Is a base image's new digest Docker's?** Both base images come from this

@@ -3,8 +3,9 @@
 
 fastapi==0.168.0
 # Transitive via fastapi, which allows any version from 1.44.0 up. 1.46.0
-# (2026-12-04) changed _logs.get_logger, and fastapi's telemetry then fails
-# every request with a 500, so stay below 1.46 until fastapi supports it.
+# (2026-12-04) changed _logs.get_logger, and fastapi's telemetry then failed
+# every request with a 500. 1.46.1 works: tested with fastapi 0.168.0 on
+# 2026-12-22. Pinned, so each new version gets a review of its own.
 opentelemetry-api==1.46.1
 # Transitive via fastapi, pinned so the version that closes its advisories
 # is what gets installed, not whatever fastapi's range happens to resolve to.

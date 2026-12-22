@@ -196,7 +196,8 @@ https://keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io.
 The "Deploy to Azure" workflow
 (`.github/workflows/deploy-azure.yml`) deploys it;
 `tests/test_deploy_azure.py` fails CI if its triggers, permissions,
-credentials, step order or health check change.
+credentials, wait for CI, push retries, step order or health check
+change.
 
 ### What's there
 
@@ -270,31 +271,43 @@ deploys nothing, and neither does a change to the workflow itself: run it by
 hand for that (below). One deploy runs at a time, and none is cancelled
 part-way.
 
-1. **Build and push.** Builds the `Dockerfile` and pushes it to
+1. **Wait for CI.** CI and this workflow start together on a push to
+   `main`, so the first job, `wait-for-ci`, waits for CI's push run on
+   exactly this commit, asking GitHub every 15 seconds. Only a run that
+   ended in success lets the deploy go on; failure, cancelled, skipped or
+   anything else stops it at once, before anything is built. It also stops
+   if CI hasn't started on the commit within 5 minutes, or hasn't finished
+   within 25. A single failed call to GitHub is asked again at the next
+   poll. This job may only read Actions runs: no environment, no Azure, no
+   packages.
+2. **Build and push.** Builds the `Dockerfile` and pushes it to
    `ghcr.io/atreyeed02/keel`, tagged with the commit's SHA and `main`,
    logging in with the run's `GITHUB_TOKEN`. What it deploys is the digest
    the registry reports for the SHA tag, so a moved tag can't change what
-   runs.
-2. **Pull check.** Fails unless the image can be pulled with no login (the
+   runs. Each push is tried up to 3 times, 10 and then 30 seconds apart:
+   ghcr.io sometimes answers `unknown blob` part-way through a push that
+   works when tried again (twice on 2026-12-22). A third failure fails the
+   run, before anything in Azure changes.
+3. **Pull check.** Fails unless the image can be pulled with no login (the
    package's visibility, above).
-3. **Azure login.** `azure/login` with OIDC: GitHub vouches for the job's
+4. **Azure login.** `azure/login` with OIDC: GitHub vouches for the job's
    environment, and Entra trusts that one subject (above). Nothing that
    can be leaked is stored.
-4. **Migrate.** Points `keel-migrate` at the image with the command
+5. **Migrate.** Points `keel-migrate` at the image with the command
    `python -m alembic upgrade head`, starts it, and waits for that run to
    succeed. Any other outcome, or more than 10 minutes, fails the workflow
    and leaves the app as it was. Alembic runs the whole upgrade in one
    transaction, so a failed run changes nothing.
-5. **Update the app.** Points `keel` at the same image with
+6. **Update the app.** Points `keel` at the same image with
    `python -m app.serve --no-migrate` and target port 8000, then waits for a
    revision running that image. In single revision mode the previous
    revision keeps serving until the new one is ready.
-6. **Health.** Polls `https://<keel's address>/health` for up to 3 minutes
+7. **Health.** Polls `https://<keel's address>/health` for up to 3 minutes
    until the body is exactly `{"status":"ok","db":"up"}` and the new revision
    is the one serving. The address comes from Azure. Container Apps' own
    probes can't read a response body, so nothing checks it between deploys.
 
-Steps 4 and 5 change the image and command through the REST API's PATCH
+Steps 5 and 6 change the image and command through the REST API's PATCH
 (`az rest`), because `az containerapp update` refuses a command argument that
 starts with a dash, such as `-m`. The PATCH sends back the container as Azure
 has it with only those fields changed, so its env vars, secret reference and
@@ -302,6 +315,13 @@ resources stay as they are.
 
 **When a run fails**, GitHub emails whoever triggered it: the person who
 merged, or who started it by hand. Open the run and read the failed step.
+
+**When CI failed and stopped the deploy**, nothing was built or deployed,
+and the previous revision keeps serving. Fixing CI doesn't restart the
+deploy by itself: once CI has passed on that commit (fixed by a re-run, or
+by a new commit, which deploys on its own if it changes the image), re-run
+the deploy's failed jobs, `gh run rerun <run id> --failed`, or run the
+workflow by hand (below).
 
 ### Client addresses on Azure: `FORWARDED_ALLOW_IPS`
 
@@ -381,9 +401,11 @@ A passing line looks like this:
 
 **Actions → Deploy to Azure → Run workflow**, with branch `main`, or
 `gh workflow run deploy-azure.yml --ref main` and then `gh run watch`. It
-builds `main` as it is now and deploys it, migrations included. A run from
-any other branch stops before its first step: the environment admits `main`
-only.
+builds `main` as it is now and deploys it, migrations included, once CI
+has passed on `main`'s newest commit (CI runs on every push to `main`, so
+that run exists). A run from any other branch never deploys: there is no CI
+push run on its commit, so the wait stops after 5 minutes, and the
+environment admits `main` only anyway.
 
 ### Rolling back
 

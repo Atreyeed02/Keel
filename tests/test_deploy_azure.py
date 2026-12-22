@@ -1,14 +1,21 @@
 """
 The deploy to Azure Container Apps: .github/workflows/deploy-azure.yml. It can
 change the Azure resources and runs the migrations on the live database, so
-these tests pin what keeps it safe: when it runs, what its token may do, where
-the credentials go, that the migrations finish before the app moves, and that
-only the exact healthy body counts as a deploy that worked.
+these tests pin what keeps it safe: when it runs, that it waits for CI to pass
+on its commit, what its token may do, where the credentials go, that a failed
+push is retried but still fails in the end, that the migrations finish before
+the app moves, and that only the exact healthy body counts as a deploy that
+worked.
 
-No database and no Azure needed: they read the workflow and the Dockerfile.
+No database and no Azure needed: they read the workflow and the Dockerfile,
+and run the workflow's wait and push scripts with fake gh, docker and sleep
+commands (those tests need bash, so they skip where there is none).
 """
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,8 +32,12 @@ def workflow() -> dict:
 
 @pytest.fixture(scope="module")
 def job(workflow) -> dict:
-    (only,) = workflow["jobs"].values()
-    return only
+    return workflow["jobs"]["deploy"]
+
+
+@pytest.fixture(scope="module")
+def wait_job(workflow) -> dict:
+    return workflow["jobs"]["wait-for-ci"]
 
 
 def _runs(job: dict) -> list[str]:
@@ -196,3 +207,276 @@ def test_only_the_exact_healthy_body_from_the_new_revision_passes(job):
     # The address comes from Azure, not from the file.
     assert "--query properties.configuration.ingress.fqdn" in run
     assert "azurecontainerapps.io" not in WORKFLOW.read_text(encoding="utf-8")
+
+
+# --- Waiting for CI, and retrying a push ---------------------------------------
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+REPO = "Atreyeed02/Keel"
+DIGEST = "sha256:" + "a" * 64
+
+# Git Bash on Windows; never Windows' own bash.exe, which starts WSL instead.
+BASH = shutil.which("bash")
+needs_bash = pytest.mark.skipif(
+    BASH is None or "system32" in BASH.lower(), reason="needs bash to run the workflow's scripts"
+)
+
+# The fakes answer from a file, one line per call; later calls get the last
+# line. They record every call, and `sleep` records how long it was asked to
+# wait instead of waiting. Bash built-ins only: starting a process is slow
+# on Windows.
+_ANSWER = """
+answer() {
+  local n=0 lines
+  [ ! -f "$FAKES/$1.count" ] || read -r n < "$FAKES/$1.count"
+  n=$((n + 1))
+  echo "$n" > "$FAKES/$1.count"
+  mapfile -t lines < "$FAKES/$1"
+  if [ "$n" -le "${#lines[@]}" ]; then line="${lines[n - 1]}"; else line="${lines[-1]}"; fi
+}
+"""
+FAKES = {
+    # Answers only a query about CI's push runs on this repository's exact
+    # commit, as --jq's "<status> <conclusion>" lines; "-" is no run at all,
+    # "ERR" a call that fails. Any other query finds nothing, as GitHub would.
+    "gh": _ANSWER
+    + """
+printf '%s\\n' "$*" >> "$FAKES/gh_calls"
+case " $* " in *" --repo $GITHUB_REPOSITORY "*) ;; *) exit 0 ;; esac
+case " $* " in *" --workflow ci.yml "*) ;; *) exit 0 ;; esac
+case " $* " in *" --event push "*) ;; *) exit 0 ;; esac
+case " $* " in *" --commit $GITHUB_SHA "*) ;; *) exit 0 ;; esac
+answer gh_answers
+if [ "$line" = ERR ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+[ "$line" = "-" ] || printf '%s\\n' "$line"
+""",
+    # `push` succeeds or fails ("unknown blob") as gh_answers says; the rest
+    # succeeds, and imagetools reports a digest.
+    "docker": _ANSWER
+    + """
+printf '%s\\n' "$*" >> "$FAKES/docker_calls"
+case "$1" in
+  push)
+    answer push_answers
+    if [ "$line" = ok ]; then echo "pushed $2"; exit 0; fi
+    echo "unknown blob"
+    exit 1
+    ;;
+  buildx) printf 'sha256:%s\\n' "${DIGEST#sha256:}" ;;
+esac
+""",
+    "sleep": 'printf \'%s\\n\' "$1" >> "$FAKES/sleeps"\n',
+}
+
+
+def _run(script: str, tmp_path: Path, answers: dict[str, list[str]]) -> subprocess.CompletedProcess:
+    """A step's script as the runner runs it, with the fakes first on PATH."""
+    for name, body in FAKES.items():
+        fake = tmp_path / name
+        fake.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8", newline="\n")
+        fake.chmod(0o755)
+    for name, lines in answers.items():
+        (tmp_path / name).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    preamble = 'export FAKES="$PWD" PATH="$PWD:$PATH" GITHUB_OUTPUT="$PWD/output"\n'
+    (tmp_path / "step.sh").write_text(preamble + script, encoding="utf-8", newline="\n")
+    env = {
+        **os.environ,
+        "GITHUB_SHA": SHA,
+        "GITHUB_REPOSITORY": REPO,
+        "IMAGE": "ghcr.io/atreyeed02/keel",
+        "DIGEST": DIGEST,
+    }
+    return subprocess.run(
+        [BASH, "--noprofile", "--norc", "-eo", "pipefail", "step.sh"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+
+def _lines(tmp_path: Path, name: str) -> list[str]:
+    path = tmp_path / name
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def _wait(wait_job: dict, tmp_path: Path, answers: list[str]) -> subprocess.CompletedProcess:
+    (step,) = wait_job["steps"]
+    result = _run(step["run"], tmp_path, {"gh_answers": answers})
+    # Every question was about CI's push runs on exactly this commit.
+    for call in _lines(tmp_path, "gh_calls"):
+        assert call.startswith(f"run list --repo {REPO} --workflow ci.yml --event push"), call
+        assert f" --commit {SHA} --limit 1 " in call, call
+    return result
+
+
+def _build(job: dict, tmp_path: Path, answers: list[str]) -> subprocess.CompletedProcess:
+    return _run(_step(job, "Build and push the image")["run"], tmp_path, {"push_answers": answers})
+
+
+def _pushed(tmp_path: Path) -> list[str]:
+    calls = _lines(tmp_path, "docker_calls")
+    return [call.split()[1] for call in calls if call.startswith("push ")]
+
+
+def test_the_deploy_starts_only_after_ci_passed_on_its_commit(workflow, job, wait_job):
+    assert list(workflow["jobs"]) == ["wait-for-ci", "deploy"]
+    assert job["needs"] == "wait-for-ci"
+    assert "needs" not in wait_job
+    # Skipped on a fork like the deploy itself, and for a run by hand too:
+    # neither job has a condition on the event.
+    assert wait_job["if"] == job["if"] == "github.repository == 'Atreyeed02/Keel'"
+    assert wait_job["runs-on"] == "ubuntu-24.04"
+    assert wait_job["defaults"]["run"]["shell"] == "bash"
+    # The script waits 25 minutes at most; the job's own limit is a little
+    # more, for the API calls.
+    assert 25 < wait_job["timeout-minutes"] <= 30
+    # It relies on CI running on every push to main, whatever changed.
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    ci_push = ci.get("on", ci.get(True))["push"]
+    assert ci_push == {"branches": ["main"]}
+
+
+def test_waiting_for_ci_can_only_read_actions_runs(wait_job):
+    assert wait_job["permissions"] == {"actions": "read"}
+    assert "environment" not in wait_job
+    assert "secrets." not in str(wait_job)
+    (step,) = wait_job["steps"]
+    assert "uses" not in step
+    assert step["env"] == {"GH_TOKEN": "${{ github.token }}"}
+
+
+def test_waiting_for_ci_asks_about_this_exact_commit_and_accepts_only_success(wait_job):
+    (step,) = wait_job["steps"]
+    run = step["run"]
+    assert "--workflow ci.yml --event push \\\n" in run
+    assert '--commit "$GITHUB_SHA" --limit 1' in run
+    assert re.search(
+        r'if \[ "\$conclusion" = "success" \]; then\n\s*echo .*\n\s*exit 0\n\s*fi\n'
+        r'\s*echo "::error::.*"\n\s*exit 1$',
+        run,
+        re.MULTILINE,
+    )
+    assert "continue-on-error" not in step
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "answers, polls",
+    [
+        (["completed success"], 1),
+        (["-", "queued ", "in_progress ", "completed success"], 4),
+        # A CI run that appears just inside the 5 minutes.
+        (["-"] * 20 + ["completed success"], 21),
+    ],
+)
+def test_waiting_for_ci_passes_once_ci_succeeded_on_this_commit(wait_job, tmp_path, answers, polls):
+    result = _wait(wait_job, tmp_path, answers)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"CI passed on {SHA}" in result.stdout
+    assert len(_lines(tmp_path, "gh_calls")) == polls
+    assert _lines(tmp_path, "sleeps") == ["15"] * (polls - 1)
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "conclusion",
+    ["failure", "cancelled", "skipped", "timed_out", "action_required", "neutral", "stale", ""],
+)
+def test_waiting_for_ci_stops_the_deploy_at_once_unless_ci_succeeded(
+    wait_job, tmp_path, conclusion
+):
+    result = _wait(wait_job, tmp_path, ["in_progress ", f"completed {conclusion}"])
+    assert result.returncode == 1
+    assert f"::error::CI on {SHA} ended {conclusion}; nothing was deployed" in result.stdout
+    assert _lines(tmp_path, "sleeps") == ["15"]
+
+
+@needs_bash
+def test_waiting_for_ci_gives_up_when_ci_never_starts_on_this_commit(wait_job, tmp_path):
+    result = _wait(wait_job, tmp_path, ["-"])
+    assert result.returncode == 1
+    assert f"::error::CI hasn't started on {SHA} within 5 minutes" in result.stdout
+    assert _lines(tmp_path, "sleeps") == ["15"] * 20
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "answers, passes, polls, message",
+    [
+        # A failed call is asked again; the deploy goes on once CI passed.
+        (["ERR", "in_progress ", "ERR", "completed success"], True, 4, f"CI passed on {SHA}"),
+        # GitHub never answering is bounded by the 25 minutes, not the 5.
+        (["ERR"], False, 101, "didn't finish within 25 minutes (unknown)"),
+        # A failure at the 5-minute mark doesn't count as "no run"; the next
+        # answer of no run does.
+        (["-"] * 20 + ["ERR", "-"], False, 22, "hasn't started on"),
+    ],
+    ids=["error then success", "always erroring", "error at 5 minutes"],
+)
+def test_a_failed_call_to_github_is_asked_again_at_the_next_poll(
+    wait_job, tmp_path, answers, passes, polls, message
+):
+    result = _wait(wait_job, tmp_path, answers)
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+    assert message in result.stdout
+    assert f"::warning::asking GitHub about CI on {SHA} failed" in result.stdout
+    assert len(_lines(tmp_path, "gh_calls")) == polls
+    assert _lines(tmp_path, "sleeps") == ["15"] * (polls - 1)
+
+
+@needs_bash
+def test_waiting_for_ci_gives_up_when_ci_never_finishes(wait_job, tmp_path):
+    result = _wait(wait_job, tmp_path, ["in_progress "])
+    assert result.returncode == 1
+    assert f"::error::CI on {SHA} didn't finish within 25 minutes (in_progress)" in result.stdout
+    assert _lines(tmp_path, "sleeps") == ["15"] * 100
+
+
+def test_pushes_are_retried_but_a_push_that_keeps_failing_still_fails(job):
+    build = _step(job, "Build and push the image")["run"]
+    # Both tags go through the retry, and nothing else pushes.
+    assert build.count("docker push") == 1
+    both = r'^push "\$\{IMAGE\}:\$\{GITHUB_SHA\}"\npush "\$\{IMAGE\}:main"$'
+    assert re.search(both, build, re.MULTILINE)
+    assert "for attempt in 1 2 3; do" in build
+    gives_up = r'echo "::error::pushing \$1 failed 3 times"\n\s*return 1$'
+    assert re.search(gives_up, build, re.MULTILINE)
+    assert "|| true" not in build and "set +e" not in build
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "answers, sleeps",
+    [
+        (["ok"], []),
+        (["fail", "ok"], ["10"]),
+        (["fail", "fail", "ok"], ["10", "30"]),
+        # The second tag is retried as well.
+        (["ok", "fail", "fail", "ok"], ["10", "30"]),
+    ],
+)
+def test_a_push_that_fails_is_tried_again(job, tmp_path, answers, sleeps):
+    result = _build(job, tmp_path, answers)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _lines(tmp_path, "sleeps") == sleeps
+    tags = [f"ghcr.io/atreyeed02/keel:{SHA}", "ghcr.io/atreyeed02/keel:main"]
+    assert sorted(set(_pushed(tmp_path))) == sorted(tags)
+    assert _pushed(tmp_path)[-1] == tags[1]
+    assert _lines(tmp_path, "output") == [f"ref=ghcr.io/atreyeed02/keel@{DIGEST}"]
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "answers, tag", [(["fail"], SHA), (["ok", "fail"], "main")], ids=["commit tag", "main tag"]
+)
+def test_a_push_that_fails_three_times_fails_the_step(job, tmp_path, answers, tag):
+    result = _build(job, tmp_path, answers)
+    assert result.returncode != 0
+    assert f"::error::pushing ghcr.io/atreyeed02/keel:{tag} failed 3 times" in result.stdout
+    assert _lines(tmp_path, "sleeps") == ["10", "30"]
+    assert _pushed(tmp_path).count(f"ghcr.io/atreyeed02/keel:{tag}") == 3
+    # Nothing after the push ran: no digest, no output for the later steps.
+    assert not any(call.startswith("buildx") for call in _lines(tmp_path, "docker_calls"))
+    assert _lines(tmp_path, "output") == []

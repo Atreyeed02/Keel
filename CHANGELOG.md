@@ -12,8 +12,11 @@ service that records money moving between accounts, where every
 transaction must balance and every balance can be rebuilt from an
 append-only history of events. It has a JSON API and server-rendered pages
 that teach the accounting as you use them, and it runs as a public demo at
-[keel-htwz.onrender.com](https://keel-htwz.onrender.com). The
-[README](README.md) is the place to start; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+[keel-htwz.onrender.com](https://keel-htwz.onrender.com). (That address is
+retired: the demo moved to Azure Container Apps, and Render was deleted on
+2026-12-22. It now runs at
+[keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io](https://keel.lemonpebble-aed9ca04.centralindia.azurecontainerapps.io).)
+The [README](README.md) is the place to start; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 explains every design decision.
 
 ### Ledger and data integrity
