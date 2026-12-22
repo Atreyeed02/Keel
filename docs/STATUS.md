@@ -1,6 +1,6 @@
 # Keel — Build Status & Handoff
 
-**As of 2026-12-05.** A snapshot of what is actually built, what is
+**As of 2026-12-22.** A snapshot of what is actually built, what is
 verified, and where the next piece of work starts. For the *why* behind
 the design — the accounting concepts, the event-sourcing rationale, a
 file-by-file walkthrough — read `ARCHITECTURE.md` first; this document
@@ -10,7 +10,7 @@ does not repeat it.
 
 ## 1. Verified state, right now
 
-Fifty-five PRs are merged into `main`, with regular merge commits, and
+Sixty-nine PRs are merged into `main`, with regular merge commits, and
 their branches deleted:
 
 | PR | Branch | Merge commit on `main` |
@@ -72,6 +72,18 @@ their branches deleted:
 | [#70](https://github.com/Atreyeed02/Keel/pull/70) | `fix/pin-opentelemetry-api` | `0bd500d` |
 | [#69](https://github.com/Atreyeed02/Keel/pull/69) | `cleanup/remove-render-cloudflare` | `577febf` |
 | [#71](https://github.com/Atreyeed02/Keel/pull/71) | `dependabot/pip/dev-tools-…` (Dependabot: httpx, ruff) | `41bfa62` |
+| [#73](https://github.com/Atreyeed02/Keel/pull/73) | `docs/closeout-status-and-migration-note` | `93561ee` |
+| [#67](https://github.com/Atreyeed02/Keel/pull/67) | `dependabot/docker/…/python-5b5fe80` (Dependabot: the Dockerfile's python digest) | `a633ba0` |
+| [#72](https://github.com/Atreyeed02/Keel/pull/72) | `dependabot/pip/uvicorn-0.55.0` (Dependabot) | `6df4552` |
+| [#64](https://github.com/Atreyeed02/Keel/pull/64) | `dependabot/pip/sqlalchemy-2.1.9` (Dependabot) | `4f81a92` |
+| [#68](https://github.com/Atreyeed02/Keel/pull/68) | `dependabot/pip/runtime-…` (Dependabot: the `runtime` group, 4 updates) | `7039682` |
+| [#80](https://github.com/Atreyeed02/Keel/pull/80) | `dependabot/pip/dev-tools-…` (Dependabot: ruff) | `6681b37` |
+| [#74](https://github.com/Atreyeed02/Keel/pull/74) | `dependabot/docker_compose/…/postgres-16-alpine` (Dependabot: compose's postgres digest) | `9d79cfd` |
+| [#79](https://github.com/Atreyeed02/Keel/pull/79) | `dependabot/pip/runtime-…` (Dependabot: the `runtime` group, 3 updates) | `c7b3e82` |
+| [#76](https://github.com/Atreyeed02/Keel/pull/76) | `dependabot/pip/opentelemetry-api-1.46.1` (Dependabot) | `560b76f` |
+| [#77](https://github.com/Atreyeed02/Keel/pull/77) | `dependabot/pip/sqlalchemy-2.1.10` (Dependabot) | `3b8e225` |
+| [#81](https://github.com/Atreyeed02/Keel/pull/81) | `dependabot/pip/uvicorn-0.56.0` (Dependabot: uvicorn 0.57.0, rebased from 0.56.0) | `1caa0e6` |
+| [#78](https://github.com/Atreyeed02/Keel/pull/78) | `dependabot/docker/…/python-d348349` (Dependabot: the Dockerfile's python digest) | `14d8c8c` |
 
 Dependabot's first `runtime` pull request, #24, was closed unmerged: it
 needed #26 first, and Dependabot replaced it with #27. #28, sqlalchemy
@@ -96,8 +108,9 @@ review; the owner approves each merge.
 below): the Container App `keel` in Central India, one replica always on,
 deployed from `main` by "Deploy to Azure", with `ENVIRONMENT=demo`,
 `DATABASE_SSL=require` and `FORWARDED_ALLOW_IPS=100.100.0.0/17`, against
-the same Neon database. It is the only deployment: **Render is suspended**
-(`cleanup/remove-render-cloudflare`, below). Before Azure, Keel ran on Render (free tier,
+the same Neon database. It is the only deployment: **Render was suspended**
+(`cleanup/remove-render-cloudflare`, below) **and deleted by the owner on
+2026-12-22**; its old `onrender.com` address is retired. Before Azure, Keel ran on Render (free tier,
 Singapore) from `main`, with
 Auto-Deploy on every commit, against Neon Postgres (Singapore, direct
 connection, `sslmode=require`), with `ENVIRONMENT=demo` and
@@ -123,6 +136,52 @@ taken. The dry run counted an empty ledger, `--yes` restored 8 accounts
 and 10 transactions, and the live site showed both currencies balanced.
 So on Neon the app's database role can disable the append-only trigger,
 which the reset needs.
+
+**Dependabot, 2026-12-22: #80, #74, #79, #76, #77, #81 and #78**, merged
+one at a time, each at the exact commit that was checked
+(`gh pr merge --match-head-commit`):
+
+- #80 `6681b37`: ruff 0.17.6 → 0.17.7 (`requirements-dev.txt` only, no
+  deploy). #74 `9d79cfd`: compose's postgres digest → `38fc304a…`, Docker's
+  official image (`docker-compose.yml` only, no deploy).
+- #79 `c7b3e82`: fastapi 0.165.0 → 0.168.0, psycopg 3.3.9 → 3.3.10,
+  pydantic-settings 2.16.3 → 2.16.4; revision `keel--0000011`.
+- #76 `560b76f`: opentelemetry-api 1.45.3 → 1.46.1; revision
+  `keel--0000012`. #76's CI had run before #79, so 1.46.1 with fastapi
+  0.168.0 was tested before merging: the whole suite against Postgres
+  passed and the pages answered 200. 1.46.0 was the broken version (#70,
+  below); 1.46.1 works.
+- #77 `3b8e225`: sqlalchemy 2.1.9 → 2.1.10, tested with #76 first; revision
+  `keel--0000013`.
+- #81 `1caa0e6`: uvicorn 0.55.0 → 0.57.0 (Dependabot moved it from 0.56.0
+  after #77); revision `keel--0000014`. The forged-header check passed on the
+  live site afterwards.
+- #78 `14d8c8c`: the Dockerfile's python 3.12-slim digest → `d348349…`,
+  Docker's official image; rebased with `@dependabot rebase` first so its
+  checks ran on the new `main`; revision `keel--0000015`.
+- **Two failed first deploys.** The first "Deploy to Azure" attempt for #81
+  (run `51009313165`) and for #78 (run `51012103321`) failed at "Build and
+  push the image": ghcr.io answered `unknown blob` part-way through the
+  push, before any Azure step ran, so the previous revision kept serving.
+  Re-running the failed job once fixed each. The deploy now retries a push
+  itself, and waits for CI first (`chore/deploy-waits-for-ci`).
+- Each deploy: CI green on the merge commit, `/health` answered
+  `{"status":"ok","db":"up"}`, `/`, `/transactions`, `/post-transaction`,
+  `/event-log`, `/learn`, `/api/accounts` and `/openapi.json` answered 200,
+  and the new revision was Healthy with all traffic.
+
+**Dependabot, 2026-12-07: #67, #72, #64 and #68**, merged one at a time:
+#67 `a633ba0`, the Dockerfile's python digest → `5b5fe80…`, revision
+`keel--0000007`; #72 `6df4552`, uvicorn 0.54.0 → 0.55.0, `keel--0000008`;
+#64 `4f81a92`, sqlalchemy 2.1.8 → 2.1.9 (Dependabot rebased it after #72),
+`keel--0000009`; #68 `7039682`, the `runtime` group (fastapi 0.165.0,
+pydantic 2.14.4, python-multipart 0.0.34, pyyaml 6.0.4; opentelemetry-api
+kept at 1.45.3), `keel--0000010`. Each deploy: `/health` ok, the new
+revision Healthy with all traffic.
+
+**#73, `docs/closeout-status-and-migration-note`**, merged 2026-12-07 as
+`93561ee`: restates the migration rule and adds the STATUS rows for #69
+and #71. Docs only, so no deploy.
 
 **#71, the `dev-tools` group**, Dependabot, merged 2026-12-06 as `41bfa62`:
 httpx 0.28.1 → 0.29.0, ruff 0.17.5 → 0.17.6. It changes `requirements-dev.txt`

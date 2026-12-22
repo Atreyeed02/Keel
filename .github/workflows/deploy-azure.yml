@@ -1,12 +1,23 @@
 name: Deploy to Azure
 
-# Builds the image from main, pushes it to ghcr.io/atreyeed02/keel, runs the
-# migrations with the Container Apps Job keel-migrate, then points the
-# Container App keel at the same image and waits until /health reports a
-# live database. docs/DEPLOYING.md's "Azure Container Apps" section has the
-# setup, how to run it by hand and how to roll back.
+# Waits until CI has passed on the commit, then builds the image from main,
+# pushes it to ghcr.io/atreyeed02/keel, runs the migrations with the
+# Container Apps Job keel-migrate, then points the Container App keel at the
+# same image and waits until /health reports a live database.
+# docs/DEPLOYING.md's "Azure Container Apps" section has the setup, how to run
+# it by hand and how to roll back.
 #
 # This is the live deployment, and the only one.
+#
+# Two jobs:
+# - wait-for-ci: CI (ci.yml) and this workflow start together on a push to
+#   main, so without it a commit whose tests fail could reach the live site
+#   before CI says so. It waits for CI's push run on exactly this commit and
+#   lets the deploy go on only if that run succeeded. It can read Actions
+#   runs and nothing else: no environment, no Azure, no packages.
+# - deploy: everything else. Each docker push is tried up to 3 times, since
+#   ghcr.io sometimes answers "unknown blob" part-way through a push that
+#   then works when tried again.
 #
 # How the job reaches Azure:
 # - OIDC only. azure/login trades this run's GitHub token for an Entra token,
@@ -57,7 +68,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  wait-for-ci:
+    # As the deploy job: a fork has nothing to deploy to.
+    if: github.repository == 'Atreyeed02/Keel'
+    runs-on: ubuntu-24.04
+    # The script gives up after 25 minutes of waiting; the rest is its ~100
+    # calls to GitHub's API.
+    timeout-minutes: 28
+    # Replaces the workflow's permissions for this job: it only lists runs.
+    permissions:
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # CI runs on every push to main, with no paths filter, so its push run
+      # on this commit always comes. That holds for a run by hand too: its
+      # commit is main's newest, which was pushed. Only the newest run for
+      # the commit counts (a re-run of CI replaces an older result), and only
+      # "success" passes: failure, cancelled, skipped, timed out and the rest
+      # all stop the deploy at once. A poll every 15 seconds.
+      - name: Wait for CI to pass on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for elapsed in $(seq 0 15 1500); do
+            # A call that fails (a brief GitHub error) is asked again at the
+            # next poll; only the 25 minutes still bound it.
+            if latest="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event push \
+              --commit "$GITHUB_SHA" --limit 1 --json status,conclusion \
+              --jq '.[] | "\(.status) \(.conclusion)"')"; then
+              read -r status conclusion <<< "$latest"
+            else
+              echo "::warning::asking GitHub about CI on ${GITHUB_SHA} failed; asking again in 15 seconds"
+              status="unknown"
+              conclusion=""
+            fi
+            case "$status" in
+              "")
+                if [ "$elapsed" -ge 300 ]; then
+                  echo "::error::CI hasn't started on ${GITHUB_SHA} within 5 minutes; nothing was deployed"
+                  exit 1
+                fi
+                ;;
+              completed)
+                if [ "$conclusion" = "success" ]; then
+                  echo "CI passed on ${GITHUB_SHA}"
+                  exit 0
+                fi
+                echo "::error::CI on ${GITHUB_SHA} ended ${conclusion}; nothing was deployed"
+                exit 1
+                ;;
+            esac
+            if [ "$elapsed" -ge 1500 ]; then
+              echo "::error::CI on ${GITHUB_SHA} didn't finish within 25 minutes (${status}); nothing was deployed"
+              exit 1
+            fi
+            sleep 15
+          done
+
   deploy:
+    needs: wait-for-ci
     # A fork that turns Actions on has neither the environment nor Azure's
     # trust, so don't fail there on every push.
     if: github.repository == 'Atreyeed02/Keel'
@@ -101,16 +173,37 @@ jobs:
       # digest the registry reports for the commit's tag: a tag can be moved,
       # a digest can't. --provenance=false keeps the pushed image a single
       # manifest, with no attestation entries beside it.
+      # A push that fails is tried again after 10 seconds, then after 30:
+      # ghcr.io sometimes answers "unknown blob" part-way through a push (twice
+      # on 2026-12-22), and the same push then works. A third failure fails the
+      # step, before anything in Azure changes.
       - name: Build and push the image
         id: image
         run: |
           set -euo pipefail
+          push() {
+            local attempt pause
+            for attempt in 1 2 3; do
+              if docker push "$1"; then
+                return 0
+              fi
+              case "$attempt" in
+                1) pause=10 ;;
+                2) pause=30 ;;
+                *) break ;;
+              esac
+              echo "::warning::pushing $1 failed (try ${attempt} of 3); trying again in ${pause} seconds"
+              sleep "$pause"
+            done
+            echo "::error::pushing $1 failed 3 times"
+            return 1
+          }
           docker build --provenance=false \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --tag "${IMAGE}:${GITHUB_SHA}" --tag "${IMAGE}:main" .
-          docker push "${IMAGE}:${GITHUB_SHA}"
-          docker push "${IMAGE}:main"
+          push "${IMAGE}:${GITHUB_SHA}"
+          push "${IMAGE}:main"
           digest="$(docker buildx imagetools inspect "${IMAGE}:${GITHUB_SHA}" --format '{{.Manifest.Digest}}')"
           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::the registry gave no digest for ${IMAGE}:${GITHUB_SHA} (got '${digest}')"

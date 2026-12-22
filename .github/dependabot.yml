@@ -30,7 +30,7 @@ updates:
       # each gets a pull request of its own, because their updates need a
       # closer review (the engine and the migrations; the proxy-header
       # handling in app/client_address.py; whether fastapi's telemetry
-      # works with it, which 1.46.0 broke).
+      # works with it: 1.46.0 broke it, 1.46.1 works).
       runtime:
         patterns:
           - fastapi
