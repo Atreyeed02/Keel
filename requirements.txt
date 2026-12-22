@@ -1,7 +1,7 @@
 # What the image runs, and nothing else. The test and lint tools are in
 # requirements-dev.txt, which the Dockerfile never installs.
 
-fastapi==0.165.0
+fastapi==0.168.0
 # Transitive via fastapi, which allows any version from 1.44.0 up. 1.46.0
 # (2026-12-04) changed _logs.get_logger, and fastapi's telemetry then fails
 # every request with a 500, so stay below 1.46 until fastapi supports it.
@@ -13,9 +13,9 @@ uvicorn[standard]==0.55.0
 sqlalchemy[asyncio]==2.1.9
 alembic==1.20.1
 asyncpg==0.32.0
-psycopg[binary]==3.3.9
+psycopg[binary]==3.3.10
 pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
 python-dotenv==1.2.4
 jinja2==3.1.6
 python-multipart==0.0.34
